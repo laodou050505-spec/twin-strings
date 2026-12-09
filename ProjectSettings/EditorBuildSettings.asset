@@ -8,6 +8,9 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/_Brawl/Scenes/Brawl.unity
     guid: 97da57904bbbb4b8f9937d1e76ea040a
+  - enabled: 1
+    path: Assets/_Brawl/Hall/VRHall.unity
+    guid: 23cbf5ca343554ef8b57cd8e96a82626
   m_configObjects:
     ByteDance.PICO.XR.Settings: {fileID: 11400000, guid: d201489b422af4327ae5497186269deb, type: 2}
     com.unity.dt.app-ui: {fileID: 11400000, guid: 1b1c20d82303e4b5781c3ef50ac1449f, type: 2}

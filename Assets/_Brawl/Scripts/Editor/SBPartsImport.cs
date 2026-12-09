@@ -43,6 +43,16 @@ namespace StringBrawl.EditorTools
             if (!assetPath.Contains("/Resources/Parts/")) return;
             var t = (TextureImporter)assetImporter;
             t.mipmapEnabled = true; t.anisoLevel = 4;
+            if (assetPath.EndsWith("/mask.png"))
+            {   // 木偶手部件的逐像素金属度（R）/ 光滑度（A）：是数据不是颜色，按线性导入，不压掉透明通道
+                t.textureType = TextureImporterType.Default; t.sRGBTexture = false; t.alphaSource = TextureImporterAlphaSource.FromInput;
+                return;
+            }
+            if (assetPath.EndsWith("/nrm.png"))
+            {   // 扫描来的真实法线贴图（OpenGL 约定，和 Unity 一致）：直接按法线导入，不再从亮度换算
+                t.textureType = TextureImporterType.NormalMap; t.convertToNormalmap = false;
+                return;
+            }
             if (assetPath.EndsWith("/normal.png"))
             {
                 // 亮度图 → 法线贴图：木纹、针脚、铆钉、描金会有一点真实的凹凸受光

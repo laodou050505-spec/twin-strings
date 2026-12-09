@@ -154,5 +154,17 @@
  },
  "belt_core2": {
   "faces": 16000
+ },
+ "hand_palm": {
+  "faces": 12000
+ },
+ "hand_seg": {
+  "faces": 4000
+ },
+ "hand_tip": {
+  "faces": 5000
+ },
+ "hand_wrist": {
+  "faces": 10000
  }
 }

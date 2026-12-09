@@ -13,8 +13,12 @@ namespace StringBrawl
     public class SBMatch : MonoBehaviour
     {
         public SBHands hands;
+        SBPlayerHands playerHands;
+        public SBPlayerHands PlayerHands => playerHands;
         public Transform head;
+        public Material handMat;   // 木偶手部件的材质模板（SBBuild.HandMat）
         public Material litTemplate, unlitTemplate, glowMat, fenceMat, crowdMat, textMat, shadowMat, paperMat, ledMat, outlineMat;
+        public Material fadeMat;   // MR ↔ VR 夜场切换时的全屏淡入淡出（SBBuild 填）
         public bool autoPilot;
         public const float PuppetH = 0.16f;
         const int Bouts = 5;
@@ -40,12 +44,13 @@ namespace StringBrawl
         const float BarH = 0.44f;   // 对面提线木架离台面多高：在记分屏上方，名牌不压任何东西
         Transform belt, podium; Vector3 beltHome; Quaternion beltRot; float beltT; float champT, champConf, champCheer; bool champTickets;
         Material myLineMat;
-        enum St { Title, Tutorial, Lobby, Select, Intro, RoundStart, Fight, KO, Result, Champion, Table, Settings }
+        enum St { Title, Tutorial, Lobby, Select, Intro, RoundStart, Fight, KO, Result, Champion, Settings }
         // 擂台榜：先定对手（匹配 / 点名），再选自己的木偶
         SBPilot oppPilot; SBKit oppKit; int cur = 1, matchTarget, rankBefore, rankAfter; float matchT, matchTick; bool lobbyAp;
-        float placeT, awayT, stillT; Vector3 lastPalm;
+        float placeT, awayT;
         readonly List<SBRival> showAIs = new();
         // 观战（精彩对局）：两位操偶师真打一场，你坐在其中一位这边看他怎么操纵；随时可以“换边”到另一位那边
+        bool musicTense;   // 音乐紧张层开着没有（决胜局 / 残血）
         bool watching, watchRig, watchOT; float watchRoundT; int watchSide = 1, watchCur; SBRival ai2; Transform meBar; SBPilotHand pilotHand; SBBout watchBout; float shownSayT; string champWho, champSub;
         readonly List<SBBout> bouts = new();
         // 闯关（夺金腰带之路）：选一只木偶，把另外五只一只一只打过去，最后一战是和自己一模一样的木偶；全赢了领金腰带。这个模式里血更厚
@@ -99,7 +104,7 @@ namespace StringBrawl
         bool ArcFinal => arcade && arcKits.Count > 0 && arcStage == arcKits.Count - 1;
         // 台词：到点才说的那几句
         readonly List<(float at, System.Action go)> sayQ = new();
-        St st = St.Title; float stT, slowT;
+        St st = St.Title; float stT, slowT; int freezeWarn; bool freezeHold;   // 截图调试：对手预备快打出来时定格（连大脑一起停）
 
         /// <summary>编辑器调试：直接跳到某个画面 / 按下某块木牌（截图验证用，真机不生效）。</summary>
         public void DebugGo(string what)
@@ -118,6 +123,16 @@ namespace StringBrawl
                 for (int i = 0; i < SBKit.All.Length; i++) for (int j = i + 1; j < SBKit.All.Length; j++) simQ.Add((SBKit.All[i].id, SBKit.All[j].id));
                 simI = -1; System.IO.File.WriteAllText("/tmp/sb_sim.txt", ""); SimNext(); return;
             }
+            if (what.StartsWith("bench:"))
+            {   // bench:<假玩家 01>:<名次 16-1 或 1,2,3>:<每组秒数>：假玩家挨个打各个名次（名次按初始榜单），结果一行一组写到 /tmp/sb_bench.txt，最后一行 DONE
+                var q = what.Split(':'); benchDur = float.Parse(q[3]); benchQ = new List<(int, int)>(); var rks = new List<int>();
+                if (q[2].Contains("-")) { var ab = q[2].Split('-'); int a0 = int.Parse(ab[0]), a1 = int.Parse(ab[1]); for (int r = a0; a0 > a1 ? r >= a1 : r <= a1; r += a0 > a1 ? -1 : 1) rks.Add(r); }
+                else foreach (var x in q[2].Split(',')) rks.Add(int.Parse(x));
+                foreach (var bc in q[1]) foreach (var r in rks) benchQ.Add((bc - '0', r));
+                benchI = -1; System.IO.File.WriteAllText("/tmp/sb_bench.txt", ""); BenchNext(); return;
+            }
+            if (what == "freezewarn" || what == "freezekick") { freezeWarn = what == "freezewarn" ? 1 : 2; return; }
+            if (what == "unfreeze") { Time.timeScale = 1f; freezeWarn = 0; freezeHold = false; return; }
             if (what == "lobby") { BeginLobby(); return; }
             if (what == "board" && st == St.Lobby) { LobbyBoard(); return; }
             if (what == "search" && st == St.Lobby) { LobbySearch(); return; }
@@ -147,9 +162,9 @@ namespace StringBrawl
             new() { zh = "右拳", en = "RIGHT JAB", izh = "食指勾一下，\n再松开。", ien = "Flick your INDEX finger.", need = 3, nzh = "打中木人桩 3 次", nen = "Land 3 hits" },
             new() { zh = "重拳", en = "HEAVY", izh = "任意一根手指按住别松 = 蓄力，\n松开 = 重招。蓄得越久越疼。", ien = "HOLD any finger to charge.\nLet go to SMASH.", need = 1, nzh = "拇指 = 左勾拳  食指 = 右重拳  后三指 = 回旋踢", nen = "Thumb: hook · Index: straight · Last three: spin kick" },
             new() { zh = "踢腿", en = "KICK", izh = "中指、无名指、小指\n一起收一下。", ien = "Curl your last THREE\nfingers together.", need = 2, nzh = "腿比手长，远一点也够得着", nen = "Kicks reach further than punches" },
-            new() { zh = "防守", en = "GUARD", izh = "木人桩要打你了！\n五指握拳 = 抱头挡住。", ien = "It's swinging at you!\nMake a FIST to block.", need = 2, nzh = "闪红 = 要出手 · 挡太多拳套烧红会被打穿，松拳恢复", nen = "Red flash = incoming · Block too much and your guard breaks" },
-            new() { zh = "下蹲", en = "DUCK", izh = "它挥拳的时候，\n手往下一沉 = 蹲下躲开。", ien = "When it punches,\ndrop your hand fast.", need = 1, nzh = "躲开后拳套发金光，马上出手 = 反击", nen = "Dodged? Gloves glow gold: strike NOW to counter" },
-            new() { zh = "跳", en = "JUMP", izh = "它扫腿的时候，\n手往上一提 = 跳过去。", ien = "When it kicks,\nlift your hand fast.", need = 1, nzh = "跳起来躲腿，躲开后同样可以反击", nen = "Jump over kicks, then counter" },
+            new() { zh = "防守", en = "GUARD", izh = "木人桩要打你了！\n五指握拳 = 抱头挡住。", ien = "It's swinging at you!\nMake a FIST to block.", need = 2, nzh = "拳套 / 腿发红 = 要出手 · 挡太多拳套烧红会被打穿，松拳恢复", nen = "Red glove or leg = incoming · Block too much and your guard breaks" },
+            new() { zh = "下蹲", en = "DUCK", izh = "它的拳套发红（高音）：\n手往下一沉 = 蹲下躲开。", ien = "Red GLOVE (high beep):\ndrop your hand fast.", need = 1, nzh = "躲开后拳套发金光，马上出手 = 反击，更疼还挡不住", nen = "Dodged? Gloves glow gold: strike NOW. Counters hit harder" },
+            new() { zh = "跳", en = "JUMP", izh = "它的腿发红（低音）：\n手往上一提 = 跳过去。", ien = "Red LEG (low beep):\nlift your hand fast.", need = 1, nzh = "跳起来躲腿，躲开后同样可以反击", nen = "Jump over kicks, then counter" },
             new() { zh = "必杀", en = "ULTIMATE", izh = "怒气满了，提线变成金色。\n拇指食指捏住，\n整只手往下一拽！", ien = "Meter full: strings turn gold.\nPinch thumb + index,\nthen yank your hand DOWN!", need = 1, nzh = "每个木偶的必杀都不一样", nen = "Every puppet has its own ult" },
         };
         static readonly (string zh, string en)[] Nice = { ("好！", "NICE!"), ("漂亮！", "CLEAN!"), ("就是这样！", "THAT'S IT!") };
@@ -172,7 +187,7 @@ namespace StringBrawl
             var all = new System.Text.StringBuilder("0123456789/·:：！!？?，。、.,=+- ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'");
             foreach (var sp in Tut) all.Append(sp.zh + sp.izh + sp.nzh);
             foreach (var k in SBKit.All) all.Append(k.zh + k.blurbZh + k.weakZh + k.ultZh);
-            all.Append(SBLines.AllText()); all.Append("提示收起按住重招握拳防守手沉=蹲手提=跳左拳右拳踢"); all.Append("距离偏近适中远更多重置榜单已场地离你多按住不放才生效名次从头开始学了你的打法：爱蓄重招、爱出腿爱防守几乎不防守出手很快不轻易出手爱躲闪打法很均衡"); all.Append("闯关排位下一场换木偶最终战另一个你和一模样的木偶，连出招习惯都像打遍六只金腰带到手");
+            all.Append(SBLines.AllText()); all.Append("提示收起按住重招握拳防守手沉=蹲手提=跳左拳右拳踢"); all.Append("捏拽=必杀它的腿红了：手往上一提跳拳套往下一沉蹲躲开！发金光马上出反击一直在防守蓄力松开破快被打穿头慢慢恢复顶着网就弹出去继续闯关第战看着木牌捏一下手指或者直接戳挡住了你的招"); all.Append("观众声有剪辑许可"); all.Append("开启关闭夜场虚拟场馆"); /* 12-08 手边小抄、轻提示、菜单新字、观众声署名 */ all.Append("距离偏近适中远更多重置榜单已场地离你多按住不放才生效名次从头开始学了你的打法：爱蓄重招、爱出腿爱防守几乎不防守出手很快不轻易出手爱躲闪打法很均衡"); all.Append("闯关排位下一场换木偶最终战另一个你和一模样的木偶，连出招习惯都像打遍六只金腰带到手");
             all.Append("加时出手更重换视角长处短处精彩对局观战观看冠军战金腰带挑战权之战升位战以下犯上赢的人就是擂台之王当场颁发你是这两位在争下一个资格名次挨着谁排前面隔着好几来了换位换边离席视角胜者再看一场带水平对手蓄力冲上去打断落地出拳被破防全力追打要反击退开蹲下出腿防守重招假动作后撤闪开弹网脱身挑衅格挡放大招防住看穿新的卫冕成功守住第");
             all.Append(SBPilot.AllText()); all.Append("这是左拳右踢腿重招按住别松再松开走近一点操纵手默认用设置里可换左右桌面后撤闪开按食指伸到正这排木牌前就行名次卫冕成功守住了不变排位赛带寻找对手中在相近里已等待秒正比赛继续发起出回应接受了应战换一个取消挑战榜他准备第一次交手系统替自己挑人往"); all.Append("蹲跳顶网蓄力松手歇一会儿接着打法走得出步子沉慢重招蓄时不断浑身垮看路数血越少凶脚停高最快站笔直长伸在前面把人挡外头稳如城墙难穿摇晃飞挨了立刻还狠的速度力量臂展抗打防守怒气上一位下就选它暂停继续换人回标题弹射重击风格戳木牌擂台之王恭喜全胜反击趁现在破防被双偶五根手指提线一只木偶上擂台把伸到笼子方掌移网的牌捏下练习场选你会跳它必杀就绪另拉暂停放回第战回合开打胜败再换人标题来轮之王位对全部倒没断场好漂亮就是这样出师跳过住不放速度力量体重说明下一跃砸震圈冲击波群乌鸦啄张翅飞天头顶俯冲脚臂节伸长隔老远拳浑身铁壁动肩膀直线撞陀螺转连");
             SBUI.Prewarm(all.ToString());
@@ -185,6 +200,7 @@ namespace StringBrawl
             stage = sg.AddComponent<SBStage>(); stage.arena = arena.transform; stage.head = head; stage.Build();
             handPref = PlayerPrefs.GetInt("sb_hand", 2) == 1 ? 1 : 2;
             distIdx = Mathf.Clamp(PlayerPrefs.GetInt("sb_dist", 1), 0, 2);
+            heightIdx = Mathf.Clamp(PlayerPrefs.GetInt("sb_height", 2), 0, Heights.Length - 1);
             showTips = PlayerPrefs.GetInt("sb_tips", 1) == 1;
             music = gameObject.AddComponent<SBMusic>();
             ai = gameObject.AddComponent<SBRival>();
@@ -193,7 +209,13 @@ namespace StringBrawl
             myLineMat = new Material(unlitTemplate) { color = new Color(1f, .96f, .88f) };
             for (int i = 0; i < 5; i++) { myLines[i] = Line(myLineMat); cpuLines[i] = Line(lm); }
             cpuBar = MakeBar(); meBar = MakeBar(); pilotHand = SBPilotHand.Build(transform, litTemplate);
+            playerHands = SBPlayerHands.Build(litTemplate, hands, handMat);   // 玩家自己的两只木偶手（MR / VR 都用）
+            // 木偶手的禁入区：擂台上的实体网格；说明墙、记分屏的内容会变，用随内容更新的盒子（在 SBStage / SBArena 里挂）
+            var tb = Time.realtimeSinceStartup;
+            int nBlock = SBHandBlock.AddMeshes(arena.transform, arena.transform.Find("吊挂墙"), arena.transform.Find("大屏"));
+            Debug.Log($"[SB] 木手禁入区 {nBlock} 块，用时 {(Time.realtimeSinceStartup - tb) * 1000f:0} 毫秒");
             ai2 = gameObject.AddComponent<SBRival>(); ai2.clamp = p => arena.Clamp(p, 0.03f);
+            if (PlayerPrefs.GetInt("sb_vr", 0) == 1) SetVenue(true, true);   // 上次开着虚拟场馆：一进游戏就是夜场
             if (autoPilot && Application.isEditor)
             {
                 ap = gameObject.AddComponent<SBAutoPilot>(); ap.hands = hands; ap.match = this;
@@ -235,6 +257,7 @@ namespace StringBrawl
             p.onFence = OnFence;
             p.onUltHit = OnUltHit;
             p.Place(arena.transform.TransformPoint(localPos), yaw);
+            SBHandBlock.AddPuppet(p.Root, p.H, p.BodyR * 1.15f);   // 木偶手不能穿进木偶
             if (shadowMat) { var b = go.AddComponent<SBBlob>(); b.p = p; b.mat = shadowMat; }
             return p;
         }
@@ -246,6 +269,7 @@ namespace StringBrawl
             p.FenceDamage(speed * 10f);
             arena.Excite(0.25f);
             SBFx.Hit(p.Root.position + Vector3.up * PuppetH * 0.5f, -p.Velocity, 1.2f, false);
+            SBFx.Crowd(arena.transform.position, 1);   // 撞网：观众“哇”
             Debug.Log($"[SB] 撞网 {p.Kit.zh} 速度{speed:0.00} 剩 {p.Health:0}");
         }
 
@@ -253,7 +277,7 @@ namespace StringBrawl
         void Place()
         {
             var f = head.forward; f.y = 0; if (f.sqrMagnitude < 1e-4f) f = Vector3.forward; f.Normalize();
-            PlaceAt(head.position + f * PlaceDist + Vector3.down * 0.33f, f);   // 笼子中心在正前方 0.62 米（原来 0.5 米太贴脸）；最近的那排木牌离身子约 0.33 米，伸手就能戳到
+            PlaceAt(head.position + f * PlaceDist + Vector3.down * 0.33f + Vector3.up * Heights[heightIdx], f);   // 12-08：不再按真实桌面摆，只按头摆；高低在设置里调   // 笼子中心在正前方 0.62 米（原来 0.5 米太贴脸）；最近的那排木牌离身子约 0.33 米，伸手就能戳到
         }
 
         void PlaceAt(Vector3 center, Vector3 f)
@@ -266,10 +290,14 @@ namespace StringBrawl
             var sun = RenderSettings.sun ? RenderSettings.sun : FindAnyObjectByType<Light>();
             if (sun && sun.type == LightType.Directional)
                 sun.transform.rotation = Quaternion.LookRotation(arena.transform.TransformDirection(new Vector3(0.45f, -0.85f, 0.6f)));
+            AlignHall();   // 虚拟场馆跟着擂台摆
         }
 
         // 场地离你多远（设置里三档可调，存在本机）
         static readonly float[] Dists = { 0.52f, 0.62f, 0.74f }; int distIdx = 1; float PlaceDist => Dists[distIdx];
+        // 场地高低（12-08 PICO 反馈“希望能调节游戏高度”）：五档，每档 6 厘米，中间一档 = 原来的高度（笼子中心在眼睛下方 33 厘米）
+        static readonly float[] Heights = { -0.12f, -0.06f, 0f, 0.06f, 0.12f }; int heightIdx = 2;
+        static string HeightName(int i) => i switch { 0 => SBUI.L("很低", "LOWEST"), 1 => SBUI.L("稍低", "LOWER"), 2 => SBUI.L("齐胸", "CHEST"), 3 => SBUI.L("稍高", "HIGHER"), _ => SBUI.L("很高", "HIGHEST") };
         int setPage;
         float ArenaYaw => arena.transform.eulerAngles.y;
         Vector3 AP(float x, float z) => arena.transform.TransformPoint(new Vector3(x, 0, z));
@@ -295,9 +323,11 @@ namespace StringBrawl
             var h = useRight < 0 ? null : hands.Get(useRight == 1);
             bool on = h != null && h.tracked;
             var act = on ? gest.Update(h) : SBGestures.Act.None;
+            if (playerHands) playerHands.Feedback(useRight == 1, gest, on);   // 木偶手上显示认到了哪根手指
             bool pinchDown = on && gest.Pinch && !wasPinch; wasPinch = on && gest.Pinch;
             if (on && !handSeen) { handSeen = true; if (st == St.Title) stage.ShowTitle(true, !TutDone); }
-            var picked = stage.Feed(h, on, on && gest.Pinch, pinchDown, hands.Left, hands.Right);
+            if (!hands.head) hands.head = head;
+            var picked = stage.Feed(h, on, on && gest.Pinch, pinchDown, hands.Left, hands.Right, playerHands, hands.Gaze, true, hands.EyeTracked);
             // 暂停：对战中用指尖戳“暂停”木牌；暂停时换成“继续 / 换人 / 回标题”
             if (watching && swapT > 0) SwapTick();
             if (watching && picked == "swap") { if (st == St.Fight || st == St.RoundStart) WatchSwap(); picked = null; }
@@ -332,7 +362,6 @@ namespace StringBrawl
             switch (st)
             {
                 case St.Title: UpdateTitle(picked); break;
-                case St.Table: UpdateTable(h, on, picked); break;
                 case St.Settings: UpdateSettings(picked); break;
                 case St.Tutorial: UpdateTutorial(picked); break;
                 case St.Lobby: UpdateLobby(picked); break;
@@ -370,7 +399,7 @@ namespace StringBrawl
                 case St.Result:
                     if (autoPilot && stT > 3f) picked = arcade ? (iWon ? "next" : "retry") : "lobby";
                     if (picked == "retry") { if (!arcade) oppKit = oppPilot.PickPuppet(); BeginIntro(); }   // 再战同一个人（排位里他可能换一只木偶；闯关里还是这一只）
-                    else if (picked == "next" && arcade) { arcStage++; ArcadeOpp(); BeginIntro(); }          // 闯关：下一场
+                    else if (picked == "next" && arcade) { arcStage++; ArcadeOpp(); ArcSave(arcStage); BeginIntro(); }          // 闯关：下一场
                     else if (picked == "more") { BeginLobby(); LobbyWatch(); }                  // 观战：再看一场
                     else if (picked == "lobby") BeginLobby();
                     else if (picked == "menu") EnterTitle();
@@ -397,14 +426,19 @@ namespace StringBrawl
             else if (!wantPause && stage.HasTicket("pause")) stage.RemoveTicket("pause");
             if (wantPause && !stage.HasTicket("tips")) stage.AddTicket("tips", showTips ? SBUI.L("收起", "HIDE") : SBUI.L("提示", "TIPS"), showTips ? SBUI.Cream : SBUI.Gold, SBUI.Ink, sideX * 0.03f, 0.04f, 0, 0.05f, 0, true);
             else if (!wantPause && stage.HasTicket("tips")) stage.RemoveTicket("tips");
-            stage.FightTips(showTips && wantPause && st == St.Fight);
+            stage.FightTips(showTips && wantPause && st == St.Fight, sideX);   // 小抄挂在擂台近角、暂停木牌那一侧（手边）
 
             fighting = st == St.Fight; tutoring = st == St.Tutorial;
             music.Fight(st == St.Intro || st == St.RoundStart || st == St.Fight || st == St.KO);
+            // 紧张层：决胜局（一比一）、任一方残血（30 以下）或观战加时 → 音乐加一层鼓和震音、整体升半音；回合结束后慢慢退。
+            // 只在开打时判断；KO 慢动作那几秒保持原样（倒下那一方血是 0，不能当成“残血”把紧张层拉起来）
+            if (st == St.Fight) musicTense = (winsMe >= 1 && winsCpu >= 1) || (me && cpu && Mathf.Min(me.Health, cpu.Health) < 30f) || watchOT;
+            else if (st != St.KO) musicTense = false;
+            music.Tension(musicTense ? 1f : 0f);
             bool live = (fighting || tutoring) && !paused;
             if (me) me.frozen = !live;
             if (cpu) cpu.frozen = !live;
-            ai.active = fighting && !paused;
+            ai.active = fighting && !paused && !freezeHold;
             ai2.active = watching && fighting && !paused;
             if (watching && me && cpu)
             {
@@ -484,6 +518,9 @@ namespace StringBrawl
             if (cpu && fighting && !paused && cpu.UltReady && !cpu.Ulting && Random.value < Time.deltaTime * ai.UltRate) TryUlt(cpu);
             stage.CheatSheet(userPaused && fighting);   // 招式提示只在暂停时出现（占记分屏的位置），对战中不挡视线
             stage.UltHint(me && live && !watching && me.UltReady && !me.Ulting && (fighting || tutStep == 8), ultUses < 2);
+            // 对手正在预备：小抄上把该用的那招（拳 → 蹲，腿 → 跳）弹出来
+            stage.TipsWarn(fighting && !watching && cpu && cpu.WindingUp ? (SBGestures.IsKick(cpu.ActiveAttack) ? 2 : 1) : 0);
+            if (fighting && live && !watching && me && cpu && !me.KO && !cpu.KO && !me.Ulting && !cpu.Ulting) HintTick(udt);
             Strings(h, on);
             NetContacts();
             // 观战：近侧这位操偶师刚做了什么决定，写在他提线木架上方的小纸条上
@@ -493,6 +530,7 @@ namespace StringBrawl
                 if (nb.LastSayT > shownSayT) { shownSayT = nb.LastSayT; stage.Thought(pilotHand.thoughtAt, nb.SayText(), 0f); }
             }
 
+            if (freezeWarn != 0 && cpu && cpu.WindingUp && cpu.WindLeft < 0.2f && (freezeWarn == 1) == !SBGestures.IsKick(cpu.ActiveAttack)) { Time.timeScale = 0f; slowT = 0f; freezeWarn = 0; freezeHold = true; ai.active = false; }
             if (live && me && cpu)
             {
                 if (!me.Ulting && !cpu.Ulting && !me.KO && !cpu.KO) minGap = Mathf.Min(minGap, Vector3.Distance(me.Root.position, cpu.Root.position) - me.BodyR - cpu.BodyR);
@@ -535,8 +573,9 @@ namespace StringBrawl
                 arena.RailPress(p.FistL.position, p.H * 0.04f); arena.RailPress(p.FistR.position, p.H * 0.04f);
             }
             Pup(me); Pup(cpu); foreach (var q in picks) Pup(q);
-            foreach (var hh in new[] { hands.Left, hands.Right })
-                if (hh.tracked) for (int i = 0; i < 5; i++) arena.NetTouch(hh.tips[i], 0.008f, 0.012f);
+            if (playerHands)
+                foreach (var w in new[] { playerHands.L, playerHands.R })
+                    if (w.Visible) for (int i = 0; i < 5; i++) arena.NetTouch(w.tip[i], 0.008f, 0.012f);   // 木手指尖碰到网：网轻轻鼓一下
         }
 
         void TryUlt(SBPuppet p)
@@ -552,9 +591,10 @@ namespace StringBrawl
 
         void OnUltHit(SBPuppet a, float power, Vector3 dir)
         {
-            var b = a.foe; if (!b || b.KO || (st != St.Fight && st != St.Tutorial)) return;
+            var b = a.foe; if (!b || b.KO || (st != St.Fight && st != St.Tutorial && !benchOn)) return;
             bool blocked = b.TakeHit(dir, power, 0f, 0f, false, false);
             SBFx.Hit(b.Head.position, dir, power, blocked);
+            if (!blocked) SBFx.Crowd(arena.transform.position, 0);
             arena.Excite(0.3f);
             b.AddMeter(6f);
             if (st == St.Tutorial && a == me) TutCount(8);
@@ -591,11 +631,124 @@ namespace StringBrawl
         {
             // 四块木牌都挂在正面这一排、两根笼柱之间（原来两头的牌子伸到斜边上，压着笼柱）
             const float w = 0.036f, step = 0.039f;
-            stage.AddTicket("story", SBUI.L("闯关", "STORY"), SBUI.Red, SBUI.Cream, -2f * step, w, 0, 0.3f);       // 打遍六只木偶夺金腰带（主线）
+            if (ArcLoad(out _, out int sv)) stage.AddTicket("story", SBUI.L("继续", "RESUME"), SBUI.Red, SBUI.Cream, -2f * step, w, 0, 0.3f, 0, false, 0, SBUI.L($"闯关第{sv + 1}战", $"BOUT {sv + 1}"));   // 闯关打到一半：从存档那一战接着打
+            else stage.AddTicket("story", SBUI.L("闯关", "STORY"), SBUI.Red, SBUI.Cream, -2f * step, w, 0, 0.3f);       // 打遍六只木偶夺金腰带（主线）
             stage.AddTicket("fight", SBUI.L("排位", "RANK"), SBUI.Cobalt, SBUI.Cream, -1f * step, w, 0, 0.36f);    // 擂台榜
             stage.AddTicket("train", SBUI.L("练习", "TRAIN"), SBUI.Jade, SBUI.Cream, 0f, w, 0, 0.42f);
             stage.AddTicket("settings", SBUI.L("设置", "SETUP"), SBUI.Cream, SBUI.Ink, 1f * step, w, 0, 0.48f);
             stage.AddTicket("quit", SBUI.L("退出", "QUIT"), SBUI.Ink, SBUI.Cream, 2f * step, w, 0.7f, 0.54f);
+            VenueTicket(0.6f);
+        }
+        /// <summary>“开启 / 关闭夜场”木牌：挂在左前方那条斜边上（正面一排已经五块）。</summary>
+        void VenueTicket(float delay) => stage.AddTicket("venue", venue ? SBUI.L("关闭夜场", "ARENA OFF") : SBUI.L("开启夜场", "ARENA ON"), venue ? SBUI.Cream : SBUI.Gold, SBUI.Ink, -0.172f, 0.064f, 0, delay, 0, false, 0, SBUI.L("虚拟场馆", "VR VENUE"));   // 挂在主菜单那排左边、左前斜边上，牌面正对玩家（原来跟着斜边转 45°，看过去是斜的、字小）
+
+        // ───────── 虚拟场馆（12-08 PICO 反馈后加：除了 MR，也可以开一个虚拟场景）─────────
+        // 开：关掉透视，叠加加载 VR 夜场（地下拳赛场馆，真人大小），擂台放在场子中间的铆钉钢台上；擂台周围的小看台 / 小观众藏起来，
+        // 换成夜场里真人大小的剪影观众。切换有过程：先慢慢黑下来，换好场景再慢慢亮起来。开关存在本机。
+        bool venue; SBHallScene hall; Coroutine venueCo; Transform fadeQ; Material fadeM;
+        const string HallScene = "VRHall";
+        float FloorY => head ? head.root.position.y : 0f;
+        public bool VenueOn => venue && hall;
+        public void DebugVenue(bool on) => SetVenue(on, true);
+        /// <summary>编辑器自测：和玩家点木牌一样带渐黑渐亮的切换（用来量切换卡顿）。</summary>
+        public void DebugVenueFade(bool on) => SetVenue(on, false);
+
+        void AlignHall()
+        {
+            if (!hall || !arena) return;
+            var at = arena.transform;
+            hall.Align(at.position, at.rotation, FloorY, at.position.y - 0.035f * at.lossyScale.y);
+        }
+
+        void SetVenue(bool on, bool instant)
+        {
+            venue = on; PlayerPrefs.SetInt("sb_vr", on ? 1 : 0); PlayerPrefs.Save();
+            if (venueCo != null) StopCoroutine(venueCo);
+            venueCo = StartCoroutine(VenueSwitch(on, instant));
+            StartCoroutine(WatchHitch(on));
+        }
+
+        // 切换过程逐帧计时：哪一段最卡、卡多久（编辑器和头显日志里都能看到）
+        string vsPhase = "";
+        System.Collections.IEnumerator WatchHitch(bool on)
+        {
+            float t0 = Time.realtimeSinceStartup, worst = 0f; int over = 0; string worstAt = "";
+            yield return null; yield return null;   // 跳过按下那一帧（按木牌 / 编辑器命令本身的耗时不算切换）
+            while (venueCo != null)
+            {
+                float dt = Time.unscaledDeltaTime; if (dt > 1f / 60f) over++;
+                if (dt > worst) { worst = dt; worstAt = vsPhase; }
+                yield return null;
+            }
+            Debug.Log($"[SB] 夜场切换（{(on ? "进" : "出")}）：用时 {Time.realtimeSinceStartup - t0:0.00} 秒，最长一帧 {worst * 1000f:0} ms（{worstAt}），超过 16.7ms 的帧 {over} 个");
+        }
+
+        System.Collections.IEnumerator VenueSwitch(bool on, bool instant)
+        {
+            vsPhase = "渐黑";
+            if (instant) SetFade(1f); else yield return Fade(0f, 1f, 0.45f);
+            vsPhase = on ? "异步加载" : "异步卸载";
+            var prio = Application.backgroundLoadingPriority;
+            Application.backgroundLoadingPriority = ThreadPriority.Low;   // 加载时每帧只花几毫秒整合资源：总时间长一点，但不会一帧卡很久
+            var sc = UnityEngine.SceneManagement.SceneManager.GetSceneByName(HallScene);
+            if (on && !hall)
+            {
+                if (!sc.isLoaded)
+                {
+                    var op = UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(HallScene, UnityEngine.SceneManagement.LoadSceneMode.Additive);
+                    if (op != null) while (!op.isDone) yield return null;
+                }
+                hall = FindAnyObjectByType<SBHallScene>();
+                if (!hall) Debug.LogWarning("[SB] 没找到 VR 夜场场景（VRHall 没打进包？）");
+            }
+            else if (!on && sc.isLoaded)
+            {
+                hall = null;
+                var op = UnityEngine.SceneManagement.SceneManager.UnloadSceneAsync(sc);
+                if (op != null) while (!op.isDone) yield return null;
+                vsPhase = "释放内存";
+                yield return Resources.UnloadUnusedAssets();   // 场馆的贴图 / 网格 / 光照贴图（约 40MB）在黑屏里就还回去
+            }
+            Application.backgroundLoadingPriority = prio;
+            vsPhase = "切换外观";
+            ApplyVenueLook(on && hall);
+            AlignHall();
+            // 黑屏里多停几帧：新场景的着色器、雾和光照贴图第一次上 GPU 的那一下卡顿藏在黑里，亮起来时已经是平稳的
+            vsPhase = "黑屏预热";
+            for (int i = 0; i < 3; i++) yield return null;
+            vsPhase = "渐亮";
+            yield return Fade(1f, 0f, 0.7f);
+            venueCo = null;
+        }
+
+        void ApplyVenueLook(bool on)
+        {
+            SBMR.SetPassthrough(!on);
+            arena.ShowStands(!on);
+            var sun = RenderSettings.sun ? RenderSettings.sun : FindAnyObjectByType<Light>();
+            if (sun) sun.cullingMask = on ? ~(1 << 10) : ~0;   // 夜场的光全是烘焙好的，主光不再打到场馆上（只照擂台、木偶、钢台）
+            RenderSettings.fog = on;
+            if (on) { RenderSettings.fogMode = FogMode.Exponential; RenderSettings.fogDensity = SBHallScene.FogDensity; RenderSettings.fogColor = SBHallScene.FogColor; }
+        }
+
+        void SetFade(float a)
+        {
+            if (!head) return;
+            if (!fadeQ)
+            {
+                fadeM = new Material(fadeMat ? fadeMat.shader : Shader.Find("StringBrawl/Fade"));
+                var q = GameObject.CreatePrimitive(PrimitiveType.Quad); Destroy(q.GetComponent<Collider>()); q.name = "淡入淡出";
+                q.transform.SetParent(head, false); q.transform.localPosition = new Vector3(0, 0, 0.1f); q.transform.localScale = Vector3.one * 1.2f;
+                var r = q.GetComponent<Renderer>(); r.sharedMaterial = fadeM; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                fadeQ = q.transform;
+            }
+            fadeM.SetColor("_Color", new Color(0, 0, 0, a));
+            fadeQ.gameObject.SetActive(a > 0.001f);
+        }
+        System.Collections.IEnumerator Fade(float a, float b, float dur)
+        {
+            for (float t = 0; t < dur; t += Time.unscaledDeltaTime) { float k = t / dur; SetFade(Mathf.Lerp(a, b, k * k * (3f - 2f * k))); yield return null; }
+            SetFade(b);
         }
 
         // 编辑器查平衡用：两只木偶由同一位操偶师操纵对打，统计各自打出的总伤害和击倒次数
@@ -620,9 +773,54 @@ namespace StringBrawl
             simA = a + " 对 " + b; simDA = simDB = 0; simKA = simKB = 0; simHA = simHB = 100f; Time.timeScale = 2.4f;
         }
 
+        // ───────── 难度测试台（编辑器）：假玩家（连打型 / 会应对型）打擂台榜各个名次，统计击倒数和伤害 ─────────
+        List<(int bot, int rank)> benchQ; int benchI, benchKB, benchKC, benchKitI, benchDodge; float benchEnd, benchDur, benchDB, benchDC, benchHB, benchHC; bool benchOn;
+        SBPilot benchPilot; SBRival benchAI; SBBenchBot benchBot; const float BenchSpeed = 3f;
+        void BenchNext()
+        {
+            benchI++;
+            if (benchQ == null || benchI >= benchQ.Count) { System.IO.File.AppendAllText("/tmp/sb_bench.txt", "DONE\n"); benchQ = null; benchOn = false; ClearFighters(); Time.timeScale = 1f; return; }
+            var (bot, rank) = benchQ[benchI];
+            var basePilot = SBPilot.All[SBPilot.All.Length - rank];   // 初始榜单：第 1 名 = 最强的那位
+            benchPilot = basePilot.ForRank(rank);
+            benchKB = benchKC = benchKitI = benchDodge = 0; benchDB = benchDC = 0;
+            benchEnd = Time.time + benchDur; BenchSpawn();
+        }
+        void BenchSpawn()
+        {
+            st = St.Title; stT = 0; ClearFighters(); stage.ClearTickets(); stage.HideBoard(); benchOn = true;
+            var kb = SBKit.All[benchKitI % SBKit.All.Length]; var kc = SBKit.Get(benchPilot.puppets[benchKitI % benchPilot.puppets.Length]); benchKitI++;
+            var pa = Spawn(kb, new Vector3(0, 0, -0.1f), ArenaYaw); var pb = Spawn(kc.id == kb.id ? kc.WithGlove(new Color(.14f, .3f, .78f)) : kc, new Vector3(0, 0, 0.1f), ArenaYaw + 180f);
+            pa.opponent = pb.Root; pb.opponent = pa.Root; pa.foe = pb; pb.foe = pa; picks.Add(pa); picks.Add(pb);
+            var r = new GameObject("测试台大脑").AddComponent<SBRival>(); r.transform.SetParent(transform, false);
+            r.self = pb; r.foe = pa; r.clamp = p => arena.Clamp(p, 0.05f); r.SetPilot(benchPilot, 0); r.active = true; showAIs.Add(r); benchAI = r;
+            r.center = arena.transform.position; r.hasCenter = true;
+            benchBot = r.gameObject.AddComponent<SBBenchBot>(); benchBot.self = pa; benchBot.foe = pb; benchBot.clamp = p => arena.Clamp(p, 0.05f); benchBot.mode = benchQ[benchI].bot;
+            benchHB = benchHC = 100f; Time.timeScale = BenchSpeed;
+        }
+        void BenchTick()
+        {
+            if (picks.Count < 2 || !picks[0] || !picks[1]) return;
+            var a = picks[0]; var b = picks[1];
+            Resolve(a, b, "测试玩家"); Resolve(b, a, "测试对手");
+            if (slowT <= 0) Time.timeScale = BenchSpeed;
+            if (a.UltReady && !a.Ulting && Random.value < Time.deltaTime * 0.5f) TryUlt(a);
+            if (b.UltReady && !b.Ulting && Random.value < Time.deltaTime * benchAI.UltRate) TryUlt(b);
+            benchDC += Mathf.Max(0, benchHB - a.Health); benchDB += Mathf.Max(0, benchHC - b.Health);
+            benchHB = a.Health; benchHC = b.Health;
+            if (a.Health <= 0.5f || b.Health <= 0.5f) { if (b.Health <= 0.5f) benchKB++; else benchKC++; if (Time.time < benchEnd) { BenchSpawn(); return; } }
+            if (Time.time >= benchEnd)
+            {
+                var (bot, rank) = benchQ[benchI];
+                System.IO.File.AppendAllText("/tmp/sb_bench.txt", $"{(bot == 0 ? "连打" : "应对")} 第{rank}名 {benchPilot.id} 击倒 {benchKB}:{benchKC} 伤害 {benchDB:0}:{benchDC:0} 占比 {benchDB / Mathf.Max(1f, benchDB + benchDC):0.00} 躲开{benchDodge} 反击{(benchBot ? benchBot.dodges : 0)}\n");
+                BenchNext();
+            }
+        }
+
         // 表演赛：真的结算打中（有打击效果和观众反应），血少了就回满，不会倒
         void ShowFight()
         {
+            if (benchOn) { BenchTick(); return; }
             if (simA != null && picks.Count == 2 && picks[0] && picks[1])
             {
                 if (simQ != null && Time.unscaledTime >= simEnd) { System.IO.File.AppendAllText("/tmp/sb_sim.txt", $"{simQ[simI].a} {simQ[simI].b} {simDA:0} {simDB:0}\n"); SimNext(); return; }
@@ -644,12 +842,13 @@ namespace StringBrawl
         void UpdateTitle(string picked)
         {
             ShowFight();
-            if (autoPilot && stT > 2f && Time.time > 6f) picked = "fight";
-            if (picked == "story") { wantArcade = true; if (TutDone) BeginArcade(); else BeginTutorial(); }
+            if (autoPilot && !benchOn && simA == null && stT > 2f && Time.time > 6f) picked = "fight";
+            if (picked == "story") { wantArcade = true; if (ArcLoad(out var sk, out int ss)) ArcResume(sk, ss); else if (TutDone) BeginArcade(); else BeginTutorial(); }
             else if (picked == "fight") { wantArcade = false; if (TutDone) BeginLobby(); else BeginTutorial(); }
             else if (picked == "train") BeginTutorial();
             else if (picked == "settings") EnterSettings(0);
             else if (picked == "quit") { Debug.Log("[SB] 退出"); Application.Quit(); }
+            else if (picked == "venue") { SetVenue(!venue, false); stage.RemoveTicket("venue"); VenueTicket(0.9f); }
         }
 
         // ───────── 设置：放桌上 / 语言 / 摆正 / 返回（标题页的表演赛继续打）─────────
@@ -663,7 +862,7 @@ namespace StringBrawl
             const float w = 0.0365f, step = 0.0395f;
             if (setPage == 0)
             {
-                stage.AddTicket("table", SBUI.L("桌面", "TABLE"), SBUI.Cobalt, SBUI.Cream, -2 * step, w, 0, 0.2f);
+                stage.AddTicket("height", HeightName(heightIdx), SBUI.Cobalt, SBUI.Cream, -2 * step, w, 0, 0.2f);
                 stage.AddTicket("center", SBUI.L("摆正", "CENTER"), SBUI.Jade, SBUI.Cream, -step, w, 0, 0.26f);
                 stage.AddTicket("dist", distIdx == 0 ? SBUI.L("偏近", "NEAR") : distIdx == 1 ? SBUI.L("适中", "MID") : SBUI.L("偏远", "FAR"), SBUI.Gold, SBUI.Ink, 0f, w, 0, 0.32f);
                 stage.AddTicket("more", SBUI.L("更多", "MORE"), SBUI.Cream, SBUI.Ink, step, w, 0, 0.38f);
@@ -682,7 +881,12 @@ namespace StringBrawl
         void UpdateSettings(string picked)
         {
             ShowFight();
-            if (picked == "table") EnterTable();
+            if (picked == "height")
+            {   // 高低：很低 → 稍低 → 齐胸 → 稍高 → 很高，按一下换一档，场地马上挪过去
+                heightIdx = (heightIdx + 1) % Heights.Length; PlayerPrefs.SetInt("sb_height", heightIdx); PlayerPrefs.Save();
+                Place(); EnterSettings();
+                stage.Slam(SBUI.L("高度：", "HEIGHT: ") + HeightName(heightIdx), SBUI.Ink, SBUI.Gold, 0.028f, 1.1f, -4f, 0.12f);
+            }
             else if (picked == "lang") { SBUI.ToggleLang(); EnterSettings(); }
             else if (picked == "hand")
             {
@@ -703,47 +907,17 @@ namespace StringBrawl
             else if (picked == "back") { st = St.Title; stT = 0; stage.ClearTickets(); TitleTickets(); stage.ShowTitle(handSeen, !TutDone); }
         }
 
-        // ───────── 放到桌上：手掌平放在桌面、停一秒，笼子就落在那里 ─────────
-        void EnterTable()
-        {
-            st = St.Table; stT = 0; stillT = 0;
-            ClearFighters(); stage.ClearTickets(); stage.ClearFollow();
-            stage.ShowTable();
-            stage.AddTicket("back", SBUI.L("返回", "BACK"), SBUI.Cream, SBUI.Ink, 0.066f, 0.055f, 0, 0.3f);
-        }
-
-        void UpdateTable(SBHands.Hand h, bool on, string picked)
-        {
-            if (picked == "back") { EnterTitle(); return; }
-            if (!on) { stillT = 0; return; }
-            float sp = (h.palm - lastPalm).magnitude / Mathf.Max(Time.unscaledDeltaTime, 1e-3f);
-            lastPalm = h.palm;
-            bool low = h.palm.y < head.position.y - 0.18f;
-            // 别把“去戳返回牌”当成放手：手离返回牌 8 厘米以外才算
-            stillT = (sp < 0.035f && low) ? stillT + Time.unscaledDeltaTime : 0f;
-            if (stillT > 1f)
-            {
-                var f = head.forward; f.y = 0; if (f.sqrMagnitude < 1e-4f) f = arena.transform.forward; f.Normalize();
-                var c = h.palm + f * 0.16f; c.y = h.palm.y - 0.022f;   // 手掌厚度约 2 厘米
-                PlaceAt(c, f);
-                SBFx.Bell(c);
-                EnterTitle();
-                stage.Slam(SBUI.L("放好了！", "PLACED!"), SBUI.Ink, SBUI.Gold, 0.035f, 1.2f, -5f, 0.12f);
-                Debug.Log($"[SB] 放到桌上 高度 {c.y:0.000}");
-            }
-        }
-
         // ───────── 练习场 ─────────
         void BeginTutorial()
         {
             ClearFighters(); stage.ClearTickets(); stage.ClearFollow();
             st = St.Tutorial; stT = 0;
             me = Spawn(SBKit.Get("scarecrow"), new Vector3(0, 0, -0.12f), ArenaYaw);
-            cpu = Spawn(SBKit.Dummy, new Vector3(0, 0, 0.09f), ArenaYaw + 180f);
+            cpu = Spawn(SBKit.Dummy, new Vector3(0, 0, 0.09f), ArenaYaw + 180f); cpu.telegraphSfx = true;
             me.opponent = cpu.Root; cpu.opponent = me.Root; me.foe = cpu; cpu.foe = me;
             cpuBar.gameObject.SetActive(true); cpuBar.position = cpu.Root.position + Vector3.up * BarH;
             arena.ShowScreen(false);
-            stage.AddTicket("skip", SBUI.L("跳过", "SKIP"), SBUI.Ink, SBUI.Cream, 0.066f, 0.058f, 0.8f, 0.5f);
+            stage.AddTicket("skip", SBUI.L("跳过", "SKIP"), SBUI.Ink, SBUI.Cream, 0.066f, 0.058f, 0.8f, 0.5f, 0, true);   // 教学里要练必杀（捏合）：只认戳
             stage.Slam(SBUI.L("练习场", "TRAINING"), SBUI.Cream, SBUI.Jade, 0.035f, 1.4f, -5f, 0.1f);
             TutEnter(0);
         }
@@ -769,7 +943,7 @@ namespace StringBrawl
                 tutWait = 1.4f;
                 var n = Nice[k % Nice.Length];
                 stage.Slam(SBUI.L(n.zh, n.en), SBUI.Ink, SBUI.Gold, 0.03f, 1.2f, -6f, 0.1f);
-                SBFx.Cheer(arena.transform.position);
+                SBFx.Crowd(arena.transform.position, 1);   // 练习场每练成一招：“哇”一声就够（整波欢呼留给出师）
             }
             else SBFx.Ui(cpu.Root.position, false);
         }
@@ -896,7 +1070,7 @@ namespace StringBrawl
             {
                 myKit = picks[sel].Kit;
                 SBFx.Bell(arena.transform.position);
-                if (arcade) { arcStage = 0; arcKits.Clear(); HabitReset(); ArcadeOpp(); }
+                if (arcade) { arcStage = 0; arcKits.Clear(); HabitReset(); ArcadeOpp(); ArcSave(0); }
                 BeginIntro(); return;
             }
             // 选中的往玩家这边走出来一步、放大；其余退回原位
@@ -1064,7 +1238,67 @@ namespace StringBrawl
             for (int i = sayQ.Count - 1; i >= 0; i--) if (Time.unscaledTime >= sayQ[i].at) { var g = sayQ[i].go; sayQ.RemoveAt(i); g(); }
         }
 
+        // ───────── 第一次用得上某一招：轻提示一次 ─────────
+        // 教过就不再提示（记在本机 "sb_hints"，逗号分隔）。两条提示之间至少隔 4 秒，一次只说一件事
+        readonly HashSet<string> hintsDone = new(); bool hintsLoaded; float hintCool; int meBlockedN;
+        void HintTick(float dt)
+        {
+            if (!hintsLoaded) { hintsLoaded = true; foreach (var k in PlayerPrefs.GetString("sb_hints", "").Split(',')) if (k != "") hintsDone.Add(k); }
+            if (hintCool > 0f) { hintCool -= dt; return; }
+            if (cpu.WindingUp)
+            {
+                bool kick = SBGestures.IsKick(cpu.ActiveAttack);
+                if (kick ? TryHint("jump", cpu, SBUI.L("它的腿红了：手往上一提 = 跳", "Its leg glows red: lift your hand = JUMP"))
+                         : TryHint("duck", cpu, SBUI.L("它的拳套红了：手往下一沉 = 蹲", "Its glove glows red: drop your hand = DUCK"))) return;
+            }
+            if (me.CounterReady && TryHint("counter", me, SBUI.L("躲开了！拳套发金光：马上出拳 = 反击", "Dodged! Gold gloves: hit now = COUNTER"))) return;
+            if (meBlockedN >= 2 && cpu.GuardUp && TryHint("heavy", cpu, SBUI.L("它挡住了你的招：\n按住手指蓄力，松开 = 重招破防", "It's blocking you:\nhold a finger, release = HEAVY"))) return;
+            if (me.GuardUp && me.GuardHP < 55f && TryHint("burn", me, SBUI.L("拳套快被打穿了：\n松开拳头，防守会慢慢恢复", "Guard is burning:\nopen your fist to recover"))) return;
+            if (netCharge > 0.15f && TryHint("net", me, SBUI.L("顶着网蓄力，松手就弹出去", "Press into the net, let go to launch"))) return;
+        }
+        bool TryHint(string key, SBPuppet who, string s)
+        {
+            if (hintsDone.Contains(key)) return false;
+            hintsDone.Add(key); PlayerPrefs.SetString("sb_hints", string.Join(",", hintsDone)); PlayerPrefs.Save();
+            stage.Hint(who.Root, s, Vector3.up * (who.H + 0.055f));
+            hintCool = 4f;
+            Debug.Log($"[SB] 轻提示 {key}");
+            return true;
+        }
+
         // ───────── 闯关：夺金腰带之路 ─────────
+        // 存档：PlayerPrefs "sb_arc" = 木偶 id | 第几战(0 起) | 前面记下的打法（最后一战“另一个你”照着学）
+        const string ArcKey = "sb_arc";
+        void ArcSave(int stage)
+        {
+            if (myKit == null) return;
+            var ic = System.Globalization.CultureInfo.InvariantCulture;
+            PlayerPrefs.SetString(ArcKey, string.Join("|", myKit.id, stage, hJab, hHeavy, hKick, hDodge, hUlt, hGuardT.ToString("0.0", ic), hFightT.ToString("0.0", ic)));
+            PlayerPrefs.Save();
+        }
+        void ArcClear() { PlayerPrefs.DeleteKey(ArcKey); PlayerPrefs.Save(); }
+        bool ArcLoad(out SBKit kit, out int stage)
+        {
+            kit = null; stage = 0;
+            var f = PlayerPrefs.GetString(ArcKey, "").Split('|');
+            if (f.Length < 2 || !int.TryParse(f[1], out stage)) return false;
+            foreach (var k in SBKit.All) if (k.id == f[0]) kit = k;
+            return kit != null && stage >= 0 && stage < SBKit.All.Length;
+        }
+        void ArcResume(SBKit kit, int stage)
+        {
+            arcade = true; watching = false; oppPilot = null; oppKit = null; myKit = kit; arcKits.Clear(); HabitReset();
+            var f = PlayerPrefs.GetString(ArcKey, "").Split('|'); var ic = System.Globalization.CultureInfo.InvariantCulture;
+            if (f.Length >= 9)
+            {
+                int.TryParse(f[2], out hJab); int.TryParse(f[3], out hHeavy); int.TryParse(f[4], out hKick); int.TryParse(f[5], out hDodge); int.TryParse(f[6], out hUlt);
+                float.TryParse(f[7], System.Globalization.NumberStyles.Float, ic, out hGuardT); float.TryParse(f[8], System.Globalization.NumberStyles.Float, ic, out hFightT);
+            }
+            arcStage = 0; ArcadeOpp();
+            arcStage = Mathf.Clamp(stage, 0, arcKits.Count - 1); ArcadeOpp();
+            Debug.Log($"[SB] 闯关续关：{kit.zh} 第 {arcStage + 1} 战");
+            BeginIntro();
+        }
         void BeginArcade()
         {
             arcade = true; watching = false; oppPilot = null; oppKit = null; arcStage = 0; arcKits.Clear();
@@ -1084,15 +1318,17 @@ namespace StringBrawl
         {
             iWon = winsMe >= 2;
             Debug.Log($"[SB] 闯关 第 {arcStage + 1} 战 {(iWon ? "胜" : "负")}");
-            if (iWon && ArcFinal) { EnterChampion(); return; }
+            if (iWon && ArcFinal) { ArcClear(); EnterChampion(); return; }   // 金腰带到手：这一轮闯关结束，存档清掉
+            if (iWon) ArcSave(arcStage + 1);   // 赢了马上记下一战：这时候摘头显 / 回标题，下次从下一战接着打
             st = St.Result; stT = 0;
             arena.ShowScreen(false);
             SBKit nk = iWon ? arcKits[arcStage + 1] : null; SBPilot np = iWon ? (arcStage + 1 == arcKits.Count - 1 ? mirrorPilot : SBPilot.Get(ArcPilots[Mathf.Min(arcStage + 1, ArcPilots.Length - 1)])) : null;
             stage.ShowResult(iWon, myKit, nk, false, np, iWon ? SBUI.L($"第 {arcStage + 2} 战：{nk.zh}", $"BOUT {arcStage + 2}: {nk.en}") : null);
             if (iWon) { SBFx.Cheer(arena.transform.position); arena.Excite(1f); }
-            if (iWon) stage.AddTicket("next", SBUI.L("下一场", "NEXT"), SBUI.Red, SBUI.Cream, -0.036f, 0.062f, 0, 0.5f);
-            else stage.AddTicket("retry", SBUI.L("再战", "REMATCH"), SBUI.Red, SBUI.Cream, -0.036f, 0.062f, 0, 0.5f);
-            stage.AddTicket("menu", SBUI.L("回标题", "TITLE"), SBUI.Cream, SBUI.Ink, 0.036f, 0.058f, 0, 0.6f);
+            // 主按钮靠左；“回标题”挪到右边远端（中间空出 5 厘米）、要按住 1 秒，免得点“下一场”时手一歪退出去
+            if (iWon) stage.AddTicket("next", SBUI.L("下一场", "NEXT"), SBUI.Red, SBUI.Cream, -0.03f, 0.062f, 0, 0.5f);
+            else stage.AddTicket("retry", SBUI.L("再战", "REMATCH"), SBUI.Red, SBUI.Cream, -0.03f, 0.062f, 0, 0.5f);
+            stage.AddTicket("menu", SBUI.L("回标题", "TITLE"), SBUI.Cream, SBUI.Ink, 0.077f, 0.05f, 1f, 0.6f);
         }
 
         // ───────── 观战：精彩对局 ─────────
@@ -1139,6 +1375,7 @@ namespace StringBrawl
             me.opponent = cpu.Root; cpu.opponent = me.Root; me.foe = cpu; cpu.foe = me;
             ai.self = cpu; ai.foe = me; ai.SetPilot(b.b, 0);
             ai2.self = me; ai2.foe = cpu; ai2.SetPilot(b.a, 0);
+            ai.center = ai2.center = arena.transform.position; ai.hasCenter = ai2.hasCenter = true;
             winsMe = winsCpu = 0; round = 0;
             st = St.Intro; stT = 0;
             arena.ShowScreen(false);
@@ -1214,6 +1451,7 @@ namespace StringBrawl
         {
             ClearFighters(); stage.ClearTickets(); stage.ClearFollow();
             if (oppPilot == null) oppPilot = SBLadder.PilotAt(SBLadder.Match()) ?? SBPilot.All[0];
+            meBlockedN = 0;
             if (oppKit == null) oppKit = oppPilot.PickPuppet();
             var opp = oppKit;
             me = Spawn(myKit, new Vector3(0, 0, -0.1f), ArenaYaw);
@@ -1229,10 +1467,10 @@ namespace StringBrawl
             if (arcade) { float sl = arcStage >= arcKits.Count - 1 ? 0.55f : arcStage == arcKits.Count - 2 ? 0.4f : arcStage == arcKits.Count - 3 ? 0.25f : 0f; if (sl > 0) pilot = pilot.Dodgy(sl); }
             else if (pilot.zh != "")
             {
-                int rk = SBLadder.Rank(pilot.id);
-                if (rk == 1) pilot = pilot.Champion(); else if (rk == 2) pilot = pilot.Dodgy(0.5f); else if (rk == 3) pilot = pilot.Dodgy(0.4f); else if (rk == 4) pilot = pilot.Dodgy(0.3f);
+                pilot = pilot.ForRank(SBLadder.Rank(pilot.id));
             }
             ai.self = cpu; ai.foe = me; ai.SetPilot(pilot, arcade ? 0 : SBLadder.Level(pilot.id));
+            cpu.telegraphSfx = true; ai.center = arena.transform.position; ai.hasCenter = true;
             if (arcade) Debug.Log($"[SB] 闯关 第 {arcStage + 1} / {arcKits.Count} 战 对手：{pilot.zh} 操纵 {opp.zh}"); else
             Debug.Log($"[SB] 排位赛 对手：第 {SBLadder.Rank(pilot.id)} 名 {pilot.zh}（水平 {pilot.tier}，记性 {SBLadder.Level(pilot.id)}）操纵 {opp.zh}");
             winsMe = winsCpu = 0; round = 0;
@@ -1371,8 +1609,8 @@ namespace StringBrawl
             if (on)
             {
                 stage.AddTicket("resume", SBUI.L("继续", "RESUME"), SBUI.Red, SBUI.Cream, -0.066f, 0.058f, 0, 0f);
-                stage.AddTicket("repick", arcade ? SBUI.L("换木偶", "RE-PICK") : SBUI.L("擂台榜", "LADDER"), SBUI.Cobalt, SBUI.Cream, 0f, 0.062f, 0, 0.08f);
-                stage.AddTicket("menu", SBUI.L("回标题", "TITLE"), SBUI.Cream, SBUI.Ink, 0.066f, 0.058f, 0, 0.16f);
+                stage.AddTicket("repick", arcade ? SBUI.L("换木偶", "RE-PICK") : SBUI.L("擂台榜", "LADDER"), SBUI.Cobalt, SBUI.Cream, 0f, 0.062f, arcade ? 1f : 0f, 0.08f);   // 闯关里换木偶 = 从第 1 战重新开闯：按住 1 秒
+                stage.AddTicket("menu", SBUI.L("回标题", "TITLE"), SBUI.Cream, SBUI.Ink, 0.07f, 0.058f, 1f, 0.16f);   // 打到一半退出：按住 1 秒
                 SBFx.Ui(arena.transform.position, true);
             }
             Debug.Log($"[SB] 暂停 {on}");
@@ -1380,7 +1618,7 @@ namespace StringBrawl
 
         void ClearFighters()
         {
-            simA = null;
+            simA = null; benchOn = false;
             foreach (var r in showAIs) if (r) Destroy(r.gameObject);
             showAIs.Clear();
             foreach (var p in picks) if (p) Destroy(p.gameObject);
@@ -1426,18 +1664,22 @@ namespace StringBrawl
             a.MarkHit();
             var dir = b.Root.position - a.Root.position; dir.y = 0;
             // 闪躲反击：刚躲开对手的招，这一下必中重创（挡不住）
-            bool counter = a.CounterReady; if (counter) { power *= 1.8f; a.UseCounter(); }
+            bool counter = a.CounterReady; if (counter) { power *= 2.2f; a.UseCounter(); }   // 躲开后的反击：伤害是平时的 2.2 倍，而且挡不住（躲闪比连打划算）
             // 防守耐久：挡一下掉多少 = 力度；秤砣的重招掉得更多，铁甲将军的防守更耐打
-            float drain = 13f * power * (SBGestures.IsHeavy(atk) ? 1f + a.Kit.guardBreak : 1f) / Mathf.Max(0.3f, b.Kit.guard);
+            float drain = 13f * power * (SBGestures.IsHeavy(atk) ? 1f + a.Kit.guardBreak : 1f) / Mathf.Max(0.3f, b.Kit.guard) * a.drainK;
             string defWas = b.DebugDef;
             bool blocked = b.TakeHit(dir.normalized, power, SBGestures.IsHeavy(atk) ? a.Kit.guardBreak : 0f, drain, counter);
             a.Landed(blocked);
+            if (blocked && a == me) meBlockedN++;   // 轻提示用：你的招打在它的防守上几次了
+            // 连打打在防守上：同一串第 3 下起被挡就被弹开，硬直 0.35 秒（对手抓这个空当还手）
+            if (blocked && !SBGestures.IsHeavy(atk) && a.LightChain >= 3) { a.Recoil(-dir.normalized, 0.35f); Debug.Log($"[SB] {who}连打被挡，弹开"); }
             bool showFx = st == St.Fight || st == St.Tutorial;
-            if (b.ConsumeBreakAway()) { SBFx.Shockwave(b.Root.position, 0.035f, SBUI.Cream); arena.Excite(0.2f); Debug.Log($"[SB] {(b == me ? "我" : "对手")}被连中三下，弹开"); }
+            bool big = counter || SBGestures.IsHeavy(atk) || power > 2f;   // 观众：这一下是“哇”还是“噢”
+            if (b.ConsumeBreakAway()) { big = true; SBFx.Shockwave(b.Root.position, 0.035f, SBUI.Cream); arena.Excite(0.2f); Debug.Log($"[SB] {(b == me ? "我" : "对手")}被连中三下，弹开"); }
             if (a.ConsumeDashHit() && !blocked)
             {
                 if (showFx && !counter) stage.Slam(SBUI.L("弹射重击！", "SLINGSHOT!"), SBUI.Ink, SBUI.Gold, 0.03f, 0.8f, a == me ? -6f : 6f, 0.1f);
-                arena.Excite(0.3f); Debug.Log($"[SB] {who}弹射重击 {atk}");
+                big = true; arena.Excite(0.3f); Debug.Log($"[SB] {who}弹射重击 {atk}");
             }
             if (counter)
             {
@@ -1448,10 +1690,11 @@ namespace StringBrawl
             if (b.ConsumeBreak())
             {
                 if (showFx) stage.Slam(b == me ? SBUI.L("被破防！", "GUARD BROKEN!") : SBUI.L("破防！", "GUARD BREAK!"), SBUI.Cream, SBUI.Red, 0.034f, 0.9f, b == me ? 7f : -7f, 0.1f);
-                arena.Excite(0.3f); SBFx.Ui(b.Root.position, true);
+                big = true; arena.Excite(0.3f); SBFx.Ui(b.Root.position, true);
                 Debug.Log($"[SB] {who}打穿防守");
             }
-            SBFx.Hit(limb.position, dir, power, blocked);
+            SBFx.Hit(limb.position, dir, power, blocked, SBGestures.IsKick(atk));
+            if (showFx && !blocked) SBFx.Crowd(arena.transform.position, big ? 1 : 0);   // 观众只在打中时起一波（被挡住不出声）
             a.AddMeter(blocked ? 4f : 11f * power); b.AddMeter((blocked ? 6f : 7f) * b.Kit.rageGain);
             if (a == me && !watching && !counter && a.Combo >= 2 && (st == St.Fight || st == St.Tutorial))
                 stage.Slam(SBUI.L($"{a.Combo} 连击", $"{a.Combo} HITS"), SBUI.Cream, SBUI.Red, 0.022f, 0.6f, a.Combo % 2 == 0 ? 5f : -5f, 0.06f);
@@ -1521,8 +1764,10 @@ namespace StringBrawl
         void OnDodge(SBPuppet b, bool duck)
         {
             Debug.Log($"[SB] {(b == me ? "我" : "对手")}{(duck ? "蹲下" : "跳起")}躲开");
+            if (benchOn && picks.Count > 0 && b == picks[0]) benchDodge++;
             arena.Excite(0.2f);
-            b.GrantCounter(1.2f);   // 躲开了：1.2 秒内下一击是反击
+            b.GrantCounter(1.6f);   // 躲开了：1.6 秒内下一击是反击
+            if (b == me && st == St.Fight) { Time.timeScale = 0.4f; slowT = 0.3f; }   // 你躲开的那一下放慢一点：看清拳头从身边过去，好接反击
             if (b == me && st == St.Fight) stage.Slam(SBUI.L("趁现在！", "NOW!"), SBUI.Ink, SBUI.Gold, 0.022f, 0.7f, -4f, 0.08f);
             if (b == me && st == St.Tutorial) TutCount(duck ? 6 : 7);
         }
@@ -1587,7 +1832,8 @@ namespace StringBrawl
             if (mine)
             {
                 Transform[] ends = { me.WireL ? me.WireL : me.FistL, me.WireR ? me.WireR : me.FistR, me.HeadTop, me.KneeL, me.KneeR };
-                for (int i = 0; i < 5; i++) { myLines[i].SetPosition(0, h.tips[i]); myLines[i].SetPosition(1, ends[i].position); }
+                var wh = playerHands ? playerHands.Get(useRight == 1) : null; bool wood = wh != null && wh.Visible;   // 提线从木偶手的指尖铜环出发
+                for (int i = 0; i < 5; i++) { myLines[i].SetPosition(0, wood ? wh.tip[i] : h.tips[i]); myLines[i].SetPosition(1, ends[i].position); }
             }
             bool theirs = cpu && !cpu.KO;
             for (int i = 0; i < 5; i++) cpuLines[i].enabled = theirs;

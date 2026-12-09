@@ -59,6 +59,10 @@ namespace StringBrawl
             bool smooth = seg >= 16;
             float vlen = 0; var vacc = new float[rows];
             for (int i = 1; i < rows; i++) { vlen += (profile[i] - profile[i - 1]).magnitude; vacc[i] = vlen; }
+            // 截面每段的法线；圆的车削件在截面方向也做平滑：相邻两段夹角小于 40° 就在交点处用平均法线（圆顶、瓶肩不再一圈圈分段），直角台阶仍是硬边
+            var sl = new Vector2[Mathf.Max(1, rows - 1)];
+            for (int i = 0; i < rows - 1; i++) { var dd = profile[i + 1] - profile[i]; var sn = new Vector2(dd.y, -dd.x); float l = sn.magnitude; sl[i] = l > 1e-12f ? sn / l : Vector2.right; }
+            Vector2 SlAt(int seg2, int nb) => smooth && nb >= 0 && nb < rows - 1 && Vector2.Dot(sl[seg2], sl[nb]) > 0.766f ? (sl[seg2] + sl[nb]).normalized : sl[seg2];
             for (int s = 0; s < seg; s++)
             {
                 float a0 = phase + s * Mathf.PI * 2f / seg, a1 = phase + (s + 1) * Mathf.PI * 2f / seg;
@@ -67,14 +71,16 @@ namespace StringBrawl
                 for (int i = 0; i < rows - 1; i++)
                 {
                     Vector2 p = profile[i], q = profile[i + 1];
-                    var slope = new Vector2(q.y - p.y, -(q.x - p.x)).normalized;   // 截面法线（向外为正）
-                    Vector3 N0 = smooth ? (d0 * slope.x + Vector3.up * slope.y) : (dm * slope.x + Vector3.up * slope.y);
-                    Vector3 N1 = smooth ? (d1 * slope.x + Vector3.up * slope.y) : N0;
+                    var slope = sl[i];   // 截面法线（向外为正）
+                    Vector2 sp = SlAt(i, i - 1), sq = SlAt(i, i + 1);
+                    Vector3 N0 = smooth ? (d0 * sp.x + Vector3.up * sp.y) : (dm * slope.x + Vector3.up * slope.y);
+                    Vector3 N1 = smooth ? (d1 * sp.x + Vector3.up * sp.y) : N0;
+                    Vector3 N2 = smooth ? (d1 * sq.x + Vector3.up * sq.y) : N0, N3 = smooth ? (d0 * sq.x + Vector3.up * sq.y) : N0;
                     float u0 = s / (float)seg * uTile, u1 = (s + 1) / (float)seg * uTile;
                     int i0 = V(c + d0 * p.x + Vector3.up * p.y, N0, new(u0, vacc[i] / Mathf.Max(vlen, 1e-5f)));
                     int i1 = V(c + d1 * p.x + Vector3.up * p.y, N1, new(u1, vacc[i] / Mathf.Max(vlen, 1e-5f)));
-                    int i2 = V(c + d1 * q.x + Vector3.up * q.y, N1, new(u1, vacc[i + 1] / Mathf.Max(vlen, 1e-5f)));
-                    int i3 = V(c + d0 * q.x + Vector3.up * q.y, N0, new(u0, vacc[i + 1] / Mathf.Max(vlen, 1e-5f)));
+                    int i2 = V(c + d1 * q.x + Vector3.up * q.y, N2, new(u1, vacc[i + 1] / Mathf.Max(vlen, 1e-5f)));
+                    int i3 = V(c + d0 * q.x + Vector3.up * q.y, N3, new(u0, vacc[i + 1] / Mathf.Max(vlen, 1e-5f)));
                     TriN(i0, i1, i2); TriN(i0, i2, i3);
                 }
                 if (capTop && profile[rows - 1].x > 1e-5f)
@@ -179,7 +185,31 @@ namespace StringBrawl
                 }
         }
 
+        /// <summary>参数曲面：f(u, v) 给出点（u、v 都是 0..1），nu × nv 格；法线按相邻点差分算（光滑）。uvScale = 贴图坐标的范围。</summary>
+        public void Surface(System.Func<float, float, Vector3> f, int nu, int nv, Vector2 uvScale = default)
+        {
+            if (uvScale == default) uvScale = Vector2.one;
+            int b = v.Count; const float e = 1e-3f;
+            for (int j = 0; j <= nv; j++)
+                for (int i = 0; i <= nu; i++)
+                {
+                    float u = i / (float)nu, w = j / (float)nv;
+                    // 差分除以参数步长（= 偏导数，长度和物体尺寸同量级）再手动归一化：几厘米的小件叉积很小，Unity 的 normalized 会直接返回 0
+                    var du = (f(Mathf.Min(u + e, 1f), w) - f(Mathf.Max(u - e, 0f), w)) / (Mathf.Min(u + e, 1f) - Mathf.Max(u - e, 0f));
+                    var dv = (f(u, Mathf.Min(w + e, 1f)) - f(u, Mathf.Max(w - e, 0f))) / (Mathf.Min(w + e, 1f) - Mathf.Max(w - e, 0f));
+                    var nn = Vector3.Cross(dv, du); float nl = nn.magnitude;
+                    V(f(u, w), nl > 1e-12f ? nn / nl : Vector3.up, new Vector2(u * uvScale.x, w * uvScale.y));
+                }
+            for (int j = 0; j < nv; j++)
+                for (int i = 0; i < nu; i++)
+                {
+                    int a0 = b + j * (nu + 1) + i, a1 = a0 + 1, c0 = a0 + nu + 1, c1 = c0 + 1;
+                    TriN(a0, a1, c1); TriN(a0, c1, c0);
+                }
+        }
+
         public bool Empty => v.Count == 0;
+        public int Count => v.Count;
 
         public Mesh Mesh()
         {

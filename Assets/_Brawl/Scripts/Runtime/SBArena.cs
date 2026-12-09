@@ -105,6 +105,9 @@ namespace StringBrawl
             railMoving = any;
         }
         public Transform DoorT { get; private set; }
+        readonly List<GameObject> stands = new(); bool standsOn = true;
+        /// <summary>小看台和小观众开 / 关（VR 夜场里用真人大小的剪影观众代替）。</summary>
+        public void ShowStands(bool on) { standsOn = on; foreach (var g in stands) if (g) g.SetActive(on); }
 
         public void Build()
         {
@@ -215,7 +218,8 @@ namespace StringBrawl
             bands.Make(transform, "立柱铜件", brass);
             BuildDoor(lacq, brass);
             BuildSteps(lacq, brass);
-            BuildCrowd(wood);
+            int c0 = transform.childCount; BuildCrowd(wood);
+            for (int i = c0; i < transform.childCount; i++) stands.Add(transform.GetChild(i).gameObject);   // 看台、观众、LED 环屏、旗子、闪光灯：开虚拟场馆时整组藏起来
             BuildRig(steel);
             BuildScreen(dark);
         }
@@ -707,6 +711,7 @@ namespace StringBrawl
         void BuildScreen(Material dark)
         {
             screen = new GameObject("大屏").transform; screen.SetParent(transform, false); screen.localPosition = new Vector3(0, 0.33f, 0);
+            SBHandBlock.AddBounder(screen);   // 木偶手的禁入区
             foreach (float x in new[] { -0.1f, 0.1f }) Box(screen, new Vector3(x, 0.075f, 0.004f), new Vector3(0.0015f, 0.075f, 0.0015f), dark);   // 吊杆
             face = new GameObject("屏面").transform; face.SetParent(screen, false);
             SBUI.Slab(face, new Vector3(0.002f, -0.002f, 0), 0.28f, 0.086f, 0.01f, SBUI.Red, 0.003f, 0.08f, 1);
@@ -773,7 +778,7 @@ namespace StringBrawl
             }
             var d = screen.position - headPos; d.y = 0; if (d.sqrMagnitude > 1e-5f) screen.rotation = Quaternion.LookRotation(d);   // 大屏 -z 那面（字和血条在这面）朝向玩家
             foreach (var b in billboardsArena) if (b) b.rotation = Quaternion.LookRotation(b.position - headPos);
-            for (int i = 0; i < flashes.Count; i++)
+            for (int i = 0; standsOn && i < flashes.Count; i++)
             {
                 flashT[i] -= dt;
                 if (flashT[i] <= 0 && Random.value < dt * (0.15f + excite * 6f)) flashT[i] = 0.06f;

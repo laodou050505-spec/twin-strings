@@ -36,13 +36,25 @@ namespace StringBrawl
 
         void OnApplicationPause(bool paused) { if (!paused) Apply(); }
 
+        /// <summary>true = 透视真实房间（MR）；false = 虚拟场馆（VR 夜场，关透视、相机不透明清屏）。</summary>
+        public static bool Passthrough = true;
+        static SBMR inst; Color bg0; bool bgSaved;
+        void Awake() { inst = this; }
+        public static void SetPassthrough(bool on) { Passthrough = on; if (inst) inst.Apply(); }
+
         void Apply()
         {
+            if (cam)
+            {
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                if (!bgSaved) { bg0 = cam.backgroundColor; bgSaved = true; }
+                cam.backgroundColor = !Passthrough ? SBHallScene.FogColor : (Application.isEditor || !XRSettings.isDeviceActive) ? bg0 : new Color(0, 0, 0, 0);
+                cam.farClipPlane = Passthrough ? 100f : 60f;
+            }
             if (Application.isEditor || !XRSettings.isDeviceActive) return;
 #if ENABLE_PICO_XR_SDK
-            PXR_Manager.EnableVideoSeeThrough = true;
+            PXR_Manager.EnableVideoSeeThrough = Passthrough;
 #endif
-            if (cam) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0, 0, 0, 0); }
         }
 
         void Update()

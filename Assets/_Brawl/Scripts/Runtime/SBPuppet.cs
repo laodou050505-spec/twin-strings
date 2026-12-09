@@ -82,6 +82,13 @@ namespace StringBrawl
         Vector3 vel, lastVel;
         float vy, lift, yaw, crouch, crouchV;
         float walkPh, seed, duckT, stun, flash, hurtT, koT;
+        /// <summary>电脑出招的最短预备（秒）。PICO 反馈“预警太短、来不及反应”：再快的高手也至少给你这么久，看清是拳（拳套红 → 蹲）还是腿（腿红 → 跳）。假动作换出来的那一招也一样。</summary>
+        public const float MinWarn = 0.45f;
+        [System.NonSerialized] public bool telegraphSfx;   // 预备时响一声提示音（高音 = 打上面，低音 = 扫下面）。只给你的对手开
+        [System.NonSerialized] public bool windArmor;      // 这一招预备时挨快拳 / 普通腿不会被打断（会打的人抓你连打的空当时用）
+        [System.NonSerialized] public float drainK = 1f;   // 打在防守上磨掉耐久的倍率（榜首破防更狠）
+        int[] limbOf;                                       // 每个渲染器属于哪：0 身子 1 左臂 2 右臂 3 左腿 4 右腿
+        static readonly Color WarnCol = new(1.8f, .16f, .08f);
         Color flashCol = Color.white;
         enum Ph { None, Wind, Strike, Recover }
         Ph phase; float phT; SBGestures.Act attack; bool attackHit; float windDur;
@@ -275,6 +282,8 @@ namespace StringBrawl
             baseCols = new Color[rends.Length];
             gloveR = new bool[rends.Length];   // 哪些是拳套（防守耐久、反击就绪都显示在拳套上）
             for (int i = 0; i < rends.Length; i++) { var tp = rends[i].transform.parent; gloveR[i] = tp && tp.name == "glove2"; }
+            limbOf = new int[rends.Length];
+            for (int i = 0; i < rends.Length; i++) { var tr = rends[i].transform; limbOf[i] = tr.IsChildOf(sh[0]) ? 1 : tr.IsChildOf(sh[1]) ? 2 : tr.IsChildOf(hp[0]) ? 3 : tr.IsChildOf(hp[1]) ? 4 : 0; }
             BuildParts(); KoSeed();
             for (int i = 0; i < rends.Length; i++) { var bc = rends[i].material.color; baseCols[i] = new Color(bc.r * 1.15f, bc.g * 1.15f, bc.b * 1.15f, bc.a); }   // 稍微提亮：像被顶光照着
             Ready = true;
@@ -564,6 +573,13 @@ namespace StringBrawl
                 gLow[pt.g] = lo;
             }
         }
+        float jumpAt = -1f;
+        void JumpNow() { duckT = 0f; vy = 0.7f * Mathf.Sqrt(Kit.jump); lP[0].v -= 300; lP[1].v -= 300; SBFx.Whoosh(Root.position, 0.4f); }
+        // 连打衰减：同一串轻攻击（快拳 / 普通腿，两下间隔不到 0.7 秒算连着）从第 3 下起一下比一下没劲，最低四成；重招不算、也会把这一串断开
+        int lightChain; float lastLightT = -9f, lightK = 1f;
+        public int LightChain => Time.time - lastLightT < 0.8f ? lightChain : 0;
+        /// <summary>连打打在防守上被弹开：手被震回来，硬直一小会儿（这就是对手还手的空当）。</summary>
+        public void Recoil(Vector3 dir, float t) { if (KO) return; stun = Mathf.Max(stun, t); if (phase == Ph.Wind || phase == Ph.Strike) phase = Ph.Recover; vel += dir * 0.12f; lean.v -= 500f; flash = 0.12f; flashCol = new Color(.6f, .8f, 1f); }
         public void UseCounter() { counterT = -9f; }
         public bool ConsumeBreak() { bool b = justBroke; justBroke = false; return b; }
         public int Combo => Time.time - comboT < 1.2f ? combo : 0;
@@ -574,7 +590,8 @@ namespace StringBrawl
         public void Do(SBGestures.Act a, float windup = -1f, float chargeLevel = 0f)
         {
             if (!Ready || KO || frozen || stun > 0 || a == SBGestures.Act.None) return;
-            if (a == SBGestures.Act.Jump) { if (lift <= 0.001f && !Crouching) { vy = 0.7f * Mathf.Sqrt(Kit.jump); lP[0].v -= 300; lP[1].v -= 300; SBFx.Whoosh(Root.position, 0.4f); } return; }
+            // 跳：蹲着的时候也能跳（躲错了还能改），但要先站起来，晚 0.15 秒才离地
+            if (a == SBGestures.Act.Jump) { if (lift <= 0.001f && jumpAt < 0) { if (Crouching) { duckT = 0f; jumpAt = Time.time + 0.15f; } else JumpNow(); } return; }
             if (a == SBGestures.Act.Duck) { duckT = 0.6f; return; }
             if (phase == Ph.Wind || phase == Ph.Strike) return;
             // 收招慢的木偶（秤砣、铁甲）：出完一招要缓一下才能出下一招——这是它们实打实的短处，对玩家和电脑都一样。
@@ -582,10 +599,13 @@ namespace StringBrawl
             if (phase == Ph.Recover && phT < RecoverLock) { if (windup < 0) { queued = a; queuedLv = chargeLevel; queuedAt = Time.time; } return; }
             queued = SBGestures.Act.None;
             attack = a; attackHit = false; chargeLv = chargeLevel;
+            if (!SBGestures.IsHeavy(a)) { lightChain = Time.time - lastLightT < 0.7f ? lightChain + 1 : 1; lastLightT = Time.time; } else lightChain = 0;
+            lightK = Mathf.Max(0.4f, 1f - 0.15f * Mathf.Max(0, lightChain - 2));
             // 玩家的招：极短的预备（看得出往后拉，但不拖手感）；AI 的招：长预备，给玩家躲
             float baseWind = a == SBGestures.Act.HeavyKick ? 0.14f : SBGestures.IsHeavy(a) ? 0.12f : a == SBGestures.Act.Kick ? 0.1f : 0.05f;
-            windDur = windup >= 0 ? windup * Mathf.Sqrt(Kit.windK) : baseWind * Kit.windK;   // 电脑的预备也按木偶快慢伸缩：慢木偶出手更好躲，快木偶更难躲
+            windDur = windup >= 0 ? Mathf.Max(MinWarn, windup * Mathf.Sqrt(Kit.windK)) : baseWind * Kit.windK;   // 电脑的预备也按木偶快慢伸缩：慢木偶出手更好躲；再快也不短于 MinWarn
             phase = Ph.Wind; phT = 0;
+            if (windup >= 0 && telegraphSfx) SBFx.Warn(Root.position + Vector3.up * H * 0.5f, !SBGestures.IsKick(a));
         }
 
         float StrikeDur => (attack switch { SBGestures.Act.Heavy or SBGestures.Act.HeavyL => 0.2f, SBGestures.Act.HeavyKick => 0.24f, SBGestures.Act.Kick => 0.18f, _ => 0.13f }) / Mathf.Pow(Speed, 0.8f);
@@ -609,7 +629,7 @@ namespace StringBrawl
             }
             vel += f * push;
             twist.v += SBGestures.Arm(attack) == 0 && !kick ? 400 : attack == SBGestures.Act.HeavyKick ? -700 : kick ? 0 : -500;
-            SBFx.Whoosh(Root.position, heavy ? 1f : 0.6f);
+            SBFx.Whoosh(Root.position, heavy ? 1f : 0.6f, kick);
         }
 
         /// <summary>出招判定：打出去那一段里返回拳头 / 脚、力度。</summary>
@@ -632,7 +652,7 @@ namespace StringBrawl
             power *= 1f + Kit.comboBonus * Mathf.Min(Combo, 4);   // 连击加成
             if (revengeT > Time.time) power *= Kit.revenge;        // 反击加成
             power *= 1f + Kit.lowHpPower * (1f - Health / 100f);   // 残血加伤
-            power *= dmgOut;
+            power *= dmgOut * lightK;
             // 手太长的木偶：对手贴到身前（比臂展的一半还近）就使不上劲
             if (Kit.closeWeak < 1f && foe) { var cd = foe.Root.position - Root.position; cd.y = 0; if (cd.magnitude < Reach * 0.5f + foe.BodyR) power *= Kit.closeWeak; }
             if (dashBonusT > Time.time) power *= 1f + dashBonus;   // 弹网冲刺加伤
@@ -683,7 +703,7 @@ namespace StringBrawl
             stun = blocked ? 0.06f : shrug ? 0.02f : away ? 0.12f : 0.1f + 0.08f * power;
             if (Kit.steady && !blocked && power < 1.7f) stun = Mathf.Min(stun, 0.03f);   // 下盘稳（不倒翁的长处）：挨快拳、普通的腿几乎不晃，照样掉血，但手上的招不断、能立刻还手；重招照样打得动它
             if (away) vel += dir * 0.5f / Mathf.Sqrt(Kit.weight);   // 第三下：被打得弹出去一大步，脱开对手的拳头
-            if (phase == Ph.Wind && !blocked && !shrug && !(Kit.armor && SBGestures.IsHeavy(attack) && power < 1.7f) && !(Kit.steady && power < 1.7f)) phase = Ph.None;   // 被打断（秤砣的重招不会被轻的打断）
+            if (phase == Ph.Wind && !blocked && !shrug && !(Kit.armor && SBGestures.IsHeavy(attack) && power < 1.7f) && !(Kit.steady && power < 1.7f) && !(windArmor && power < 1.7f)) phase = Ph.None;   // 被打断（秤砣的重招不会被轻的打断）
             hurtT = blocked ? 0 : 0.35f;
             flash = 0.12f; flashCol = blocked ? new Color(.6f, .8f, 1f) : Color.white;
             if (blocked && drain > 0f)
@@ -709,6 +729,7 @@ namespace StringBrawl
             if (!Ready) return;
             float dt = Mathf.Min(Time.deltaTime, 0.04f), t = Time.time;
             stun -= dt; duckT -= dt; hurtT -= dt; flash -= dt; armorT -= dt;
+            if (jumpAt > 0 && Time.time >= jumpAt) { jumpAt = -1f; if (lift <= 0.001f && !KO && stun <= 0) JumpNow(); }
             if (breakT > 0f) { breakT -= dt; if (breakT <= 0f) GuardHP = Mathf.Max(GuardHP, 45f); }
             else if (!guard && Time.time - lastBlockT > 0.8f) GuardHP = Mathf.Min(100f, GuardHP + 28f * dt);
             guardK = Mathf.MoveTowards(guardK, GuardUp && !KO ? 1f : 0f, dt * (GuardUp ? 11f : 7f));
@@ -984,14 +1005,18 @@ namespace StringBrawl
                 if (push.sqrMagnitude > 1e-8f) hips.position += push;
             }
 
-            // —— 颜色：挨打闪一下；AI 预备动作发红；伤越重越暗 ——
+            // —— 颜色：挨打闪一下；电脑预备出招时“要打过来的那一处”发红；伤越重越暗 ——
+            // 预警说清楚该怎么躲：出拳 → 那只拳套（连小臂）发红 = 打上面，该蹲；出腿 → 那条腿发红 = 扫下面，该跳。
+            // 红色从预备开始一路加深到打出来那一刻（看得出节奏），只轻轻起伏，不快闪
             bool warn = phase == Ph.Wind && windDur > 0.2f;
-            float w = warn ? 0.5f + 0.5f * Mathf.Sin(t * 40f) : 0f;
+            int wl = !warn ? -1 : SBGestures.IsKick(attack) ? 4 : SBGestures.Arm(attack) == 0 ? 1 : 2;
+            float w = warn ? (0.55f + 0.45f * Mathf.Clamp01(phT / windDur)) * (0.85f + 0.15f * Mathf.Sin(t * 18f)) : 0f;
             for (int i = 0; i < rends.Length; i++)
             {
                 var col = baseCols[i] * Mathf.Lerp(0.65f, 1f, Health / 100f);
-                if (w > 0) col = Color.Lerp(col, new Color(1f, .3f, .15f), w * 0.55f);
-                if (gloveR != null && gloveR[i])
+                bool hot = warn && limbOf != null && limbOf[i] == wl;
+                if (warn) col = Color.Lerp(col, WarnCol, w * (hot ? (gloveR[i] || wl >= 3 ? 0.9f : 0.55f) : 0.1f));
+                if (gloveR != null && gloveR[i] && !hot)
                 {
                     // 拳套上看状态（闪得慢，不刺眼）：金光 = 可以反击；越挡越“烧红”；被打穿 = 发灰
                     if (CounterReady) col = Color.Lerp(col, new Color(1.5f, 1.15f, .35f), 0.6f + 0.25f * Mathf.Sin(t * 14f));

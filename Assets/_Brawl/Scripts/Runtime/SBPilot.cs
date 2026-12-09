@@ -146,17 +146,22 @@ namespace StringBrawl
         {
             var p = (SBPilot)MemberwiseClone(); p.champion = true; p.tier = 5;
             p.read = 1f; p.mistake = 0f; p.react = 0.05f; p.punish = 1f; p.guardSense = 1f; p.adapt = 1f; p.dodge = 0.97f; p.evade = 0.85f;
-            p.windup = 0.2f; p.gapMin = 0.3f; p.gapMax = 0.6f; p.sharp = 0.42f; p.ult = 1f; p.dash = true; p.runaway = false;
+            p.windup = 0.2f; p.gapMin = 0.45f; p.gapMax = 0.8f; p.sharp = 0.42f; p.ult = 1f; p.dash = true; p.runaway = false;
             p.guard = Mathf.Max(guard, 0.65f); p.combo = Mathf.Max(combo, 0.8f); p.feint = Mathf.Max(feint, 0.35f); p.aggression = Mathf.Max(aggression, 0.6f);
-            p.tilt = 0f; p.showy = 0f; p.slip = 0.6f;
+            p.tilt = 0f; p.showy = 0f; p.slip = 0.6f; p.feint = Mathf.Max(feint, 0.6f);
+            // 连段上下混着来：每一下都要你选对躲法（拳 → 蹲，腿 → 跳），蹲错了还能抬手跳起来改
+            p.combos = new[] { new[] { JL, KK }, new[] { KK, JR }, new[] { JR, KK, JL }, new[] { KK, JL, HV }, new[] { JL, JR, HK } };
             // 这张纸条同时是给玩家的线索：他只有一个空当——你举着防守时他会蓄重招来砸，看见他闪红就蹲下躲开，躲开后的那一下反击他防不住
-            p.habitZh = "每一招都接得住，躲开重招才有机会"; p.habitEn = "Blocks everything. Dodge his heavy, then counter";
+            p.habitZh = "你躲早了它就换招：看准红在哪再躲"; p.habitEn = "Dodge early and he switches. Watch where the red goes";
             return p;
         }
 
         /// <summary>同样的打法、换一个身份（闯关最后一战的“另一个你”用）。</summary>
         public SBPilot As(string newId, string nzh, string nen, string hzh, string hen, int ntier, float nread)
         { var p = (SBPilot)MemberwiseClone(); p.id = newId; p.zh = nzh; p.en = nen; p.habitZh = hzh; p.habitEn = hen; p.tier = ntier; p.read = nread; return p; }
+
+        /// <summary>擂台榜上的名次决定打法加成：第 1 名换成“擂台之王”，第 2–4 名更会躲。实战和难度测试台都走这里。</summary>
+        public SBPilot ForRank(int rk) => rk == 1 ? Champion() : rk == 2 ? Dodgy(0.5f) : rk == 3 ? Dodgy(0.4f) : rk == 4 ? Dodgy(0.3f) : this;
 
         public static SBPilot Get(string id) { foreach (var p in All) if (p.id == id) return p; return null; }
 
@@ -166,7 +171,7 @@ namespace StringBrawl
         /// <summary>界面要用到的所有字（给字库预热）。</summary>
         public static string AllText()
         {
-            var sb = new System.Text.StringBuilder("擂台之王：每一招都接得住，躲开重招才有机会打中追着打防住还手你出手抢先一步操偶师水平习惯的对面擂台榜第名你匹配中到点名挑战上下一位返回常用木偶交手胜负还没过记着仇比次更强这是自己排升降不变守住卫冕成功榜首再战单戳翻或者找");
+            var sb = new System.Text.StringBuilder("你躲早了它就换招：看准红在哪再躲拳套腿发红高音低音更疼还挡不住擂台之王：每一招都接得住，躲开重招才有机会打中追着打防住还手你出手抢先一步操偶师水平习惯的对面擂台榜第名你匹配中到点名挑战上下一位返回常用木偶交手胜负还没过记着仇比次更强这是自己排升降不变守住卫冕成功榜首再战单戳翻或者找");
             foreach (var p in All) sb.Append(p.zh + p.habitZh);
             return sb.ToString();
         }

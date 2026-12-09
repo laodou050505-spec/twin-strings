@@ -33,10 +33,16 @@ namespace StringBrawl
         readonly Queue<int> seen = new();   // 你最近十招：0 快拳 1 重招 2 腿
         readonly Queue<SBGestures.Act> plan = new(); bool planOn; float planWind, feintAt = -1f; SBGestures.Act feintNext;
         string kid = "";
+        // 读你的习惯：连打（两拳间隔不到 0.75 秒算连着）、爱蹲还是爱跳
+        float recut;
+        int mash, duckSeen, jumpSeen; float lastFoeJabT = -9f, planHold = -1f; bool lFoeCr, lFoeAir;
+        /// <summary>擂台中心：高手站在靠中心的一侧，把你往网边逼。</summary>
+        [System.NonSerialized] public Vector3 center; [System.NonSerialized] public bool hasCenter;
 
         public void SetPilot(SBPilot p, int grudge = 0)
         {
             Pilot = p ?? SBPilot.Demo; level = Mathf.Clamp(grudge, 0, 3); champ = Pilot.champion;
+            mash = duckSeen = jumpSeen = 0; lastFoeJabT = -9f; planHold = -1f; if (self) { self.drainK = champ ? 1.4f : 1f; self.windArmor = false; }
             cool = 1.4f; mood = 0; guardT = guardLock = backT = tauntT = 0; seen.Clear(); plan.Clear(); planOn = false; feintAt = -1; chargeSeenT = -1; punishUntil = -1;
             lastHP = lastFoeHP = 100f; lastFoeAct = SBGestures.Act.None; lastFoeRec = false; lastGuardHP = 100f; riposteAt = -1f; guardTick = 0;
         }
@@ -53,7 +59,7 @@ namespace StringBrawl
         {
             ["你放大招，防住"] = "Ult incoming: guard", ["你出手，防住"] = "Foe attacks: guard", ["你落地，出拳"] = "Foe lands: punch", ["你蓄力，冲上去打断"] = "Foe charging: rush in", ["你被破防，全力追打"] = "Guard broken: all in",
             ["你要反击，退开"] = "Counter ready: back off", ["你蹲下，出腿"] = "Foe ducks: kick", ["你防守，重招破防"] = "Foe guards: break it", ["假动作"] = "Feint", ["反击"] = "Counter",
-            ["后撤闪开"] = "Step back", ["弹网脱身"] = "Net escape", ["挑衅"] = "Taunt", ["格挡反击"] = "Block and hit back", ["看穿了，闪开"] = "Read it: dodge",
+            ["后撤闪开"] = "Step back", ["你蹲了，改扫腿"] = "You ducked: sweep", ["你跳了，改出拳"] = "You jumped: punch", ["弹网脱身"] = "Net escape", ["挑衅"] = "Taunt", ["格挡反击"] = "Block and hit back", ["看穿了，闪开"] = "Read it: dodge",
         };
         public string SayText() => LastSay == null ? "" : SBUI.En ? (sayEn.TryGetValue(LastSay, out var e) ? e : "") : LastSay.Replace("你", "对手");
 
@@ -76,6 +82,11 @@ namespace StringBrawl
             var fa = foe.ActiveAttack; bool foeStart = fa != SBGestures.Act.None && lastFoeAct == SBGestures.Act.None;
             if (foeStart) { seen.Enqueue(SBGestures.IsKick(fa) ? 2 : SBGestures.IsHeavy(fa) ? 1 : 0); while (seen.Count > 10) seen.Dequeue(); }
             lastFoeAct = fa;
+            if (foeStart && !SBGestures.IsHeavy(fa)) { mash = now - lastFoeJabT < 0.75f ? mash + 1 : 1; lastFoeJabT = now; }
+            else if (now - lastFoeJabT > 0.9f) mash = 0;
+            { bool fc = foe.Crouching, fl = foe.Lift > 0.012f; if (fc && !lFoeCr) duckSeen++; if (fl && !lFoeAir) jumpSeen++; lFoeCr = fc; lFoeAir = fl; }
+            // 你在连打：会打的人预备出招时不怕你的快拳（硬顶着打出来）——拳套发红时你还在按，就会吃这一下
+            self.windArmor = mash >= (champ ? 2 : P.tier >= 5 ? 2 : P.tier >= 3 ? 3 : P.tier == 2 ? 5 : 99);
             if (foe.charge > 0.2f) { if (chargeSeenT < 0) chargeSeenT = now; } else if (fa == SBGestures.Act.None) chargeSeenT = -1f;
             bool foeRec = foe.Recovering; if (foeRec && !lastFoeRec) { punishUntil = now + 0.4f; punishRolled = false; } lastFoeRec = foeRec;
             bool gotHit = self.Health < lastHP - 0.5f, landed = foe.Health < lastFoeHP - 0.5f;
@@ -98,7 +109,14 @@ namespace StringBrawl
             else if (tauntT > 0) keep = reach * 2f;
             else if (aggr < 0.4f && cool > 0.35f && plan.Count == 0) keep = reach * 1.45f;     // 观望的人：站在够不着的地方等你先动
             if (kid == "bamboo" && dist < reach * 0.55f) backT = Mathf.Max(backT, 0.45f);      // 竹竿侠：被贴身就拉开
-            var want = him + away * keep + sideStep;
+            var awayW = away;
+            if (hasCenter && (champ || P.tier >= 4))
+            {   // 逼角：站到你和擂台中心之间，打你的每一下都把你往网上推（撞网也掉血）
+                var toC = center - him; toC.y = 0;
+                if (toC.sqrMagnitude > 1e-6f) awayW = Vector3.Slerp(away, toC.normalized, champ ? 0.6f : 0.35f);
+                if (champ) { keep = Mathf.Min(keep, Mathf.Max(reach * 0.9f, self.BodyR + foe.BodyR + self.H * 0.2f)); sideStep *= 0.4f; }
+            }
+            var want = him + awayW * keep + sideStep;
             self.target = clamp != null ? clamp(want) : want;
             // 弹网脱身（高手）：被逼到网边、你又贴着，借网弹到你的侧面
             if (P.dash && dashCool <= 0 && clamp != null && dist < reach * 1.1f && now - lastHitT < 2f && !self.Dashing && self.ActiveAttack == SBGestures.Act.None)
@@ -125,6 +143,15 @@ namespace StringBrawl
             // 挡住了一下：会打的人立刻还手（格挡反击），不给你接着打的机会
             bool blockedNow = self.GuardHP < lastGuardHP - 0.5f; lastGuardHP = self.GuardHP;
             if (blockedNow && riposteAt < 0 && canHit && (champ || Random.value < Mathf.Max(P.punish * 0.75f, P.read * 0.9f))) riposteAt = now + Mathf.Lerp(0.34f, 0.1f, P.punish) * K;
+            // 你在连打：连得越久，下一拳越容易被挡（越会打的人涨得越快）；挡住以后他抓你两拳之间的空当还手
+            if (foeStart && !SBGestures.IsHeavy(fa) && mash >= 2 && inDanger && now > guardLock && self.GuardHP > 15f && tauntT <= 0
+                && Random.value < Mathf.Clamp01((mash - 1) * (0.02f + 0.08f * (P.tier - 1)) + P.read * 0.25f))
+            {
+                bool pull = self.WindingUp && !self.windArmor && self.WindLeft > 0.08f;
+                if (pull) { self.CancelWind(); plan.Clear(); planOn = false; feintAt = -1; }
+                if (pull || self.Recovering || !self.Busy) guardT = Mathf.Max(guardT, 0.55f);
+            }
+            if (blockedNow && riposteAt < 0 && canHit && mash >= 3 && Random.value < 0.2f * P.tier) riposteAt = now + Mathf.Lerp(0.3f, 0.12f, P.punish) * K;
             // 防守快被打穿：懂的人松手的同时往后撤一步，不站着挨打
             if (guardT > 0 && self.GuardHP < 35f && P.guardSense > 0.6f && backT <= 0) backT = 0.9f;
             if (gotHit && now > guardLock)
@@ -145,6 +172,12 @@ namespace StringBrawl
             {
                 var back = me + away * 0.045f; self.Dash(clamp != null ? clamp(back) : back, 0.11f, 0f);
                 evadeCool = champ ? 0.6f : 1.1f; punishUntil = now + 0.55f; punishRolled = false; Say("后撤闪开");
+            }
+            // 榜首：看见你拳套发金光扑上来反击（挡不住），有时往后撤半步让它落空——躲开了也不一定白拿这一下
+            if (champ && foeStart && foe.CounterReady && evadeCool <= 0 && !self.Dashing && !self.Stunned && Random.value < 0.33f)
+            {
+                self.CancelWind(); var back = me + away * 0.05f; self.Dash(clamp != null ? clamp(back) : back, 0.1f, 0f);
+                evadeCool = 0.8f; punishUntil = now + 0.55f; punishRolled = false; Say("后撤闪开");
             }
             // 看见你蓄力：过了反应时间才算“看懂了”，等你松手那一下去躲（蹲躲拳、跳躲腿）；手滑会躲反
             if (foeStart && SBGestures.IsHeavy(fa) && chargeSeenT > 0 && now - chargeSeenT >= P.react * K && inDanger && self.ActiveAttack == SBGestures.Act.None)
@@ -168,13 +201,31 @@ namespace StringBrawl
                     if (now - lastBlockSay > 2f) { lastBlockSay = now; Say("你出手，防住"); }
                 }
             }
+            // 榜首：不出手的时候，只要在你够得着的地方就举着防守（你试探的那一下多半打在拳套上）
+            if ((champ || P.tier >= 5) && idle && inDanger && now > guardLock && self.GuardHP > 30f && !self.Stunned) guardT = Mathf.Max(guardT, 0.25f);
             self.guard = guardT > 0 && tauntT <= 0;
             self.taunt = tauntT > 0;
 
             // ───── 攻 ─────
             if (self.Stunned) return;
             // 假动作：起手闪红，到一半收住，换一招
-            if (feintAt > 0 && now >= feintAt) { feintAt = -1; self.CancelWind(); plan.Clear(); plan.Enqueue(feintNext); planOn = true; planWind = (P.windup * 0.92f) * 0.5f; Say("假动作"); }
+            // 换的那一招看你当时的姿势：你已经蹲了就扫腿，已经跳了就出拳
+            if (feintAt > 0 && now >= feintAt)
+            {
+                feintAt = -1; self.CancelWind(); plan.Clear();
+                plan.Enqueue(foe.Crouching ? SBGestures.Act.Kick : foe.Lift > 0.012f ? SBGestures.Act.JabR : feintNext); planOn = true; planWind = (P.windup * 0.92f) * 0.5f; Say("假动作");
+            }
+            // 高手：看你已经躲了（拳还没出你就蹲下 / 腿还没出你就跳起），这一下打不中，收手换一招——你爱蹲它就改扫腿
+            recut -= dt;
+            if ((champ || P.tier >= 4) && recut <= 0 && self.WindingUp && self.WindLeft > (champ ? 0.06f : P.tier >= 5 ? 0.09f : 0.15f) && feintAt < 0)
+            {
+                var cur = self.ActiveAttack; bool fc = foe.Crouching, fl = foe.Lift > 0.012f;
+                if (((!SBGestures.IsKick(cur) && fc) || (SBGestures.IsKick(cur) && fl)) && Random.value < (champ ? 0.85f : P.tier >= 5 ? 0.7f : P.read * 0.5f))
+                {
+                    recut = champ ? 0.8f : P.tier >= 5 ? 1.1f : 1.5f; self.CancelWind(); plan.Clear(); feintAt = -1;
+                    Go(fc ? SBGestures.Act.Kick : SBGestures.Act.JabR, P.windup * 0.92f, 0f); Say(fc ? "你蹲了，改扫腿" : "你跳了，改出拳"); return;
+                }
+            }
             // 连招里的下一下
             if (riposteAt > 0 && now >= riposteAt)
             {
@@ -190,8 +241,19 @@ namespace StringBrawl
             }
             if (plan.Count > 0 && feintAt < 0 && !self.Busy)
             {
-                if (dist < reach + self.H * 0.6f) { var a = plan.Dequeue(); bool hv = SBGestures.IsHeavy(a); self.Do(a, hv ? planWind * 1.4f : planWind, hv ? Random.Range(0.2f, 0.7f) : 0f); }
-                else plan.Clear();
+                // 榜首的连段：每一下都有完整的预警，但两下之间停多久、预备多长不一定（节奏会变，不能闭着眼按节拍躲）
+                if (planHold < 0) planHold = now + (champ ? Random.Range(0f, 0.3f) : P.tier >= 4 ? Random.Range(0f, 0.12f) : 0f);
+                if (now >= planHold)
+                {
+                    planHold = -1f;
+                    if (dist < reach + self.H * 0.6f)
+                    {
+                        var a = plan.Dequeue(); bool hv = SBGestures.IsHeavy(a);
+                        float pw = champ ? SBPuppet.MinWarn * Random.Range(1f, 1.5f) / Mathf.Sqrt(self.Kit.windK) : planWind;
+                        self.Do(a, hv ? pw * 1.4f : pw, hv ? (champ ? 1f : Random.Range(0.2f, 0.7f)) : 0f);
+                    }
+                    else plan.Clear();
+                }
             }
             if (planOn && plan.Count == 0 && !self.Busy && feintAt < 0) { planOn = false; backT = (kid == "kite" ? 1.3f : 0.9f * (1f - aggr * 0.45f)) * (Pilot.runaway ? 1.9f : 1f); }
             if (plan.Count > 0 || self.Busy || feintAt > 0) return;
@@ -252,7 +314,7 @@ namespace StringBrawl
                 guardT = 0; self.guard = false;   // 想出手了：放下防守
                 // 观望的人多半不先动手，等你露空当；偶尔才试探一下
                 if (aggr < 0.35f && Random.value > 0.3f + aggr) { cool = 0.35f; return; }
-                StartPlan(aggr, dist, reach, (P.windup * 0.92f), Random.value < P.feint);
+                StartPlan(aggr, dist, reach, (P.windup * 0.92f), Random.value < P.feint && mash < 2);   // 假动作是骗会躲的人的：你在一直按，就不跟你虚晃
                 cool = (Random.Range(P.gapMin, P.gapMax) * K) * Mathf.Lerp(1.15f, 0.7f, aggr);
             }
         }
@@ -262,6 +324,9 @@ namespace StringBrawl
         SBGestures.Act Single(float dist, float reach)
         {
             float r = Random.value, r2 = Random.value, hv = Pilot.heavy + (kid == "weight" ? 0.25f : 0f), kk = Pilot.kick + (kid == "bamboo" && dist < reach * 0.7f ? 0.4f : 0f);
+            // 读你的习惯：你躲的时候老是蹲，他就多出腿（蹲着躲不开腿）；老是跳，他就多出拳
+            float bias = (duckSeen - jumpSeen) / Mathf.Max(4f, duckSeen + jumpSeen);
+            kk = Mathf.Clamp(kk + Pilot.adapt * 0.5f * bias, 0.05f, 0.85f - hv);
             return r < hv ? (r2 < 0.4f ? SBGestures.Act.Heavy : r2 < 0.75f ? SBGestures.Act.HeavyL : SBGestures.Act.HeavyKick)
                  : r < hv + kk ? SBGestures.Act.Kick : (r2 < 0.5f ? SBGestures.Act.JabL : SBGestures.Act.JabR);
         }
@@ -276,7 +341,7 @@ namespace StringBrawl
             self.Do(first, hv ? wind * 1.5f : wind, hv ? Random.Range(0.2f, 0.7f) : 0f); planOn = true;
             if (feint && self.WindingUp)
             {
-                feintAt = Time.time + (hv ? wind * 1.5f : wind) * 0.55f;
+                feintAt = Time.time + self.WindLeft * 0.55f;
                 feintNext = SBGestures.IsKick(first) ? SBGestures.Act.JabR : SBGestures.Act.Kick;   // 换成另一类招：你要是按第一下去躲，正好躲错
             }
         }

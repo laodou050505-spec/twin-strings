@@ -42,6 +42,7 @@ namespace StringBrawl
             rope = SBUI.Solid(new Color(.9f, .85f, .72f));
             peg = SBUI.Solid(new Color(.55f, .38f, .22f));
             board = new GameObject("吊挂墙").transform; board.SetParent(arena, false);
+            SBHandBlock.AddBounder(board);   // 木偶手的禁入区：一个随墙上内容变化的盒子
             board.localPosition = BoardHome; board.localRotation = Quaternion.Euler(8, 0, 0);
             content = new GameObject("墙面").transform; content.SetParent(board, false);
             board.localScale = Vector3.one * BoardScale;
@@ -108,6 +109,7 @@ namespace StringBrawl
                 if (d.sqrMagnitude > 1e-5f) b.rotation = Quaternion.LookRotation(d);
             }
             TickTickets(dt);
+            TickTips(dt);
             TickConfetti(dt);
         }
 
@@ -222,8 +224,8 @@ namespace StringBrawl
             var sub = Sheet(content, new Vector3(0.07f, -0.075f, -0.015f), 0.23f, 0.052f, 1.5f, 11);
             Txt(sub, new Vector3(-0.103f, 0, -0.001f), SBUI.L("五根手指，五根提线，\n一只木偶上擂台。", "Five fingers. Five strings.\nOne puppet in the cage."), SBUI.En ? 0.0135f : 0.015f, SBUI.Ink);
             Drop(sub, 0.026f, new[] { -0.08f, 0.08f }, 0.85f, 0.6f, topY: subTop);
-            string hint = !handSeen ? SBUI.L("把一只手伸到正面这排木牌前", "Bring one hand to the signs in front")
-                                    : SBUI.L("伸出食指，戳一下木牌", "Point and poke a sign");
+            string hint = !handSeen ? SBUI.L("看着木牌，捏一下手指", "Look at a sign, then pinch")
+                                    : SBUI.L("看着木牌捏一下，或者直接戳", "Look and pinch, or poke a sign");
             var h = Chip(content, new Vector3(0.07f, -0.127f, -0.02f), hint, 0.0145f, SBUI.Cream, SBUI.Ink, 2f);
             Pop(h, 1.1f, Vector3.zero, 1.6f, 0.25f);
             Credit(new Vector3(-0.15f, CreditY, -0.012f), -0.124f);
@@ -260,10 +262,12 @@ namespace StringBrawl
             float pw = 0.35f, ph = 0.15f;
             var sh = Sheet(content, new Vector3(0.0f, -0.06f, -0.015f), pw, ph, -1f, 71);
             string lines = page == 0
-                ? SBUI.L("桌面 —— 把场地放到你面前的桌面上\n摆正 —— 把场地挪回你的正前方\n黄牌 —— 场地离你多远：偏近 / 适中 / 偏远\n更多 —— 操纵手、语言、重置榜单\n返回 —— 回到标题",
-                         "Table: put the arena on your real table\nCenter: move the arena back in front of you\nYellow sign: distance - near / mid / far\nMore: hand, language, reset ladder\nBack: return to the title")
-                : SBUI.L("红牌 —— 用哪只手操纵：左手 / 右手\n语言 —— 中文 / English\n重置榜 —— 擂台榜名次从头开始（按住不放才生效）\n返回 —— 回到上一页",
-                         "Red sign: control hand - left / right\nLanguage: 中文 / English\nReset: start the ladder over (press and hold)\nBack: previous page");
+                ? SBUI.L("蓝牌 —— 场地高低（很低～很高，五档）\n摆正 —— 把场地挪回你的正前方\n黄牌 —— 场地离你多远：偏近 / 适中 / 偏远\n更多 —— 操纵手、语言、重置榜单\n返回 —— 回到标题",
+                         "Blue sign: height (5 steps, lowest to highest)\nCenter: move the arena back in front of you\nYellow sign: distance - near / mid / far\nMore: hand, language, reset ladder\nBack: return to the title")
+                : SBUI.L("红牌 —— 用哪只手操纵：左手 / 右手\n语言 —— 中文 / English\n重置榜 —— 擂台榜名次从头开始（按住不放才生效）\n返回 —— 回到上一页"
+                          + "\n\n观众声：《Free Crowd Cheering Sounds》\nGregor Quendel · CC BY 4.0（有剪辑）",
+                         "Red sign: control hand - left / right\nLanguage: 中文 / English\nReset: start the ladder over (press and hold)\nBack: previous page"
+                          + "\n\nCrowd audio: \"Free Crowd Cheering Sounds\"\nby Gregor Quendel, CC BY 4.0 (edited)");   // 署名：观众声录音的许可要求注明作者和许可，和说明写在同一张纸上（同样字号，看得清）
             Txt(sh, new Vector3(-pw / 2f + 0.014f, 0, -0.001f), lines, SBUI.En ? 0.0125f : 0.0145f, SBUI.Ink);
             Drop(sh, ph / 2f, new[] { -pw * 0.35f, pw * 0.35f }, 0.2f, 0.5f, topY: 0.03f);
         }
@@ -693,20 +697,6 @@ namespace StringBrawl
         }
 
         /// <summary>“放到桌上”：一张手势卡 + 一张纸条说明。</summary>
-        public void ShowTable()
-        {
-            Clear();
-            var ic = SBUI.Poster(content, new Vector3(-0.15f, -0.01f, 0), 0.15f, 0.15f, T("g1"), SBUI.Red, 0.005f);
-            ic.localRotation = Quaternion.Euler(0, 0, 3f);
-            Drop(ic, 0.08f, new[] { -0.05f, 0.05f }, 0f, 0.8f);
-            string t = SBUI.L("放到桌上", "ON THE TABLE"); float w = LettersW(t, 0.04f, 0.3f);
-            var nm = SBUI.Letters(content, new Vector3(0.09f, 0.08f, -0.035f), t, 0.04f, SBUI.Hot, 61, 0.2f, 0.06f, 8f, maxW: 0.3f);
-            Drop(nm, 0.028f, Ropes(w), 0.1f, 1.2f, 0.26f);
-            var sh = Sheet(content, new Vector3(0.085f, -0.02f, -0.02f), 0.27f, 0.08f, -1.5f, 62);
-            Txt(sh, new Vector3(-0.12f, 0, -0.001f), SBUI.L("把一只手掌平放在桌面上，\n停住不动，一秒钟就放好。", "Lay one palm flat on your table\nand hold still for a second."), SBUI.En ? 0.015f : 0.0175f, SBUI.Ink);
-            Drop(sh, 0.04f, new[] { -0.09f, 0.09f }, 0.3f, 0.6f);
-        }
-
         // ───────── 场中大字（一个字一块碎纸，一块块砸过来） ─────────
         public void Slam(string s, Color fg, Color bg, float size = 0.04f, float dur = 1.2f, float tilt = -5f, float y = 0.17f)
         {
@@ -741,31 +731,103 @@ namespace StringBrawl
         /// <summary>第一场比赛的招式小抄：大屏左边吊一串 5 张迷你手势卡（左拳 / 右拳 / 踢 / 按住蓄力 / 防守）。</summary>
         Transform cheat;
         /// <summary>招式小抄：一排小手势卡。只在暂停时出现，挂在记分屏的位置（记分屏这时收起来了），对战中不显示。</summary>
-        // 对战中的玩法小抄：记分屏正下方挂一排小牌（手势图 + 名字），打着打着抬眼就能看到怎么出招。
-        // 可以收起：戳“提示”木牌开 / 关，开关状态存在本机。位置在记分屏下沿（0.278）和木偶头顶 / 操偶手之间的空当里，不挡擂台
-        Transform tipRow;
-        public void FightTips(bool on)
+        // 对战中的玩法小抄（12-08 PICO 反馈“攻击方式不明确、操作记不住”：原来挂在记分屏下面，离手远、要抬头看）→ 挪到手边：
+        // 一根小木杆用两根横臂卡在擂台近角的护栏和底框外面（“不操纵木偶的那只手”一侧，和暂停 / 提示木牌同侧：操纵的那只手在另一边动，碰不到它），
+        // 杆顶一副十字提线木架，吊两串手势卡（两列四排），整串朝着你的脸。最上面一排是“蹲 / 跳”：
+        // 对手拳套发红 → “蹲”那张往你这边弹出来、红框一闪一闪；腿发红 → “跳”那张。可以收起：戳“提示”木牌开 / 关，开关状态存在本机
+        Transform tipRow; float tipSide; int tipWarn;
+        readonly Transform[] tipCard = new Transform[8]; readonly Renderer[] tipFrame = new Renderer[8]; readonly float[] tipK = new float[8];
+        public void FightTips(bool on, float side = 1f)
         {
+            if (on && tipRow && !Mathf.Approximately(side, tipSide)) { Destroy(tipRow.gameObject); tipRow = null; }
             if (on && !tipRow)
             {
-                tipRow = new GameObject("玩法小抄").transform; tipRow.SetParent(arena, false); tipRow.localPosition = new Vector3(0, 0.248f, 0.004f);
-                billboards.Add(tipRow);
-                var inner = new GameObject("串").transform; inner.SetParent(tipRow, false);
-                (int g, string zh, string en)[] cards = { (2, "左拳", "L JAB"), (3, "右拳", "R JAB"), (5, "踢", "KICK"), (4, "按住重招", "HOLD"), (6, "握拳防守", "GUARD"), (7, "手沉=蹲", "DUCK"), (8, "手提=跳", "JUMP") };
-                const float sp = 0.041f, cw = 0.026f;
+                tipSide = side;
+                // 立杆在近角那条斜边外面：斜边法线方向离笼子中心 0.315（护栏外沿在 0.258），卡片转到任何角度都碰不到护栏
+                var n = new Vector3(side * 0.7071f, 0f, -0.7071f);   // 斜边朝外的法线
+                tipRow = new GameObject("玩法小抄").transform; tipRow.SetParent(arena, false); tipRow.localPosition = n * 0.315f;
+                var wood = SBUI.Solid(new Color(.2f, .13f, .08f)); var brass = SBUI.Solid(new Color(.85f, .64f, .3f));
+                void Stick(Transform par, Vector3 a, Vector3 b, float r, Material m)
+                {
+                    var s = GameObject.CreatePrimitive(PrimitiveType.Cylinder); Destroy(s.GetComponent<Collider>());
+                    s.transform.SetParent(par, false); s.transform.localPosition = (a + b) / 2f;
+                    s.transform.localRotation = Quaternion.FromToRotation(Vector3.up, b - a); s.transform.localScale = new Vector3(r * 2f, (b - a).magnitude / 2f, r * 2f);
+                    s.GetComponent<Renderer>().material = m;
+                }
+                void Box(Transform par, Vector3 p, Vector3 sz, Quaternion q, Material m)
+                {
+                    var s = GameObject.CreatePrimitive(PrimitiveType.Cube); Destroy(s.GetComponent<Collider>());
+                    s.transform.SetParent(par, false); s.transform.localPosition = p; s.transform.localRotation = q; s.transform.localScale = sz;
+                    s.GetComponent<Renderer>().material = m;
+                }
+                (int g, string zh, string en)[] cards = { (7, "手沉=蹲", "DUCK"), (8, "手提=跳", "JUMP"), (2, "左拳", "L JAB"), (3, "右拳", "R JAB"), (5, "踢", "KICK"), (4, "按住=重招", "HEAVY"), (6, "握拳=防守", "GUARD"), (9, "捏拽=必杀", "ULT") };
+                const float cw = 0.03f, colX = 0.028f, rowSp = 0.056f, top = 0.25f;
+                float barY = top + cw * 0.5f + 0.022f;
+                // ── 固定件（不转）：立杆 + 两根横臂把立杆架在护栏和笼底边框上，臂头一个铜卡箍 ──
+                var rot = Quaternion.LookRotation(-n, Vector3.up);   // 横臂方向：朝笼子
+                Stick(tipRow, new Vector3(0, 0.012f, 0), new Vector3(0, barY - 0.004f, 0), 0.0028f, wood);   // 立杆
+                foreach (var (y, reach) in new[] { (0.0895f, 0.315f - 0.258f), (0.014f, 0.315f - 0.255f) })
+                {
+                    Stick(tipRow, new Vector3(0, y, 0), -n * reach, 0.0021f, wood);
+                    Box(tipRow, -n * (reach - 0.002f) + Vector3.up * y, new Vector3(0.012f, 0.008f, 0.004f), rot, brass);   // 卡在护栏 / 底框外侧的铜箍
+                    Box(tipRow, new Vector3(0, y, 0), new Vector3(0.0075f, 0.007f, 0.0075f), rot, brass);                   // 立杆上的铜箍
+                }
+                Box(tipRow, new Vector3(0, barY - 0.004f, 0), new Vector3(0.007f, 0.004f, 0.007f), Quaternion.identity, brass);   // 杆顶的转轴座
+                // ── 转动件：杆顶一副提线木架（横木 + 两串手势卡），整串转过来朝着你的脸 ──
+                var spin = new GameObject("提线木架").transform; spin.SetParent(tipRow, false);
+                billboards.Add(spin);
+                var inner = new GameObject("串").transform; inner.SetParent(spin, false); inner.localPosition = new Vector3(0, 0, -0.008f);   // 卡片在立杆前面（朝你这边）
+                Stick(inner, new Vector3(-colX - 0.012f, barY, 0.004f), new Vector3(colX + 0.012f, barY, 0.004f), 0.0022f, wood);   // 横木
+                Stick(inner, new Vector3(0, barY - 0.002f, 0.008f), new Vector3(0, barY + 0.004f, 0.008f), 0.003f, brass);        // 横木中间的铜销，插在杆顶上
+                for (int c = 0; c < 2; c++)
+                {
+                    float x = (c == 0 ? -1 : 1) * colX;
+                    Stick(inner, new Vector3(x, top - 3 * rowSp, 0.003f), new Vector3(x, barY, 0.003f), 0.0005f, rope);   // 吊线：从横木垂到最下面那张卡
+                }
                 for (int i = 0; i < cards.Length; i++)
                 {
-                    float x = (i - (cards.Length - 1) / 2f) * sp;
-                    var c = SBUI.Poster(inner, new Vector3(x, 0, 0), cw, cw, T("g" + cards[i].g), SBUI.Cream, 0.0012f);
-                    Chip(c, new Vector3(0.001f, -cw * 0.5f - 0.0062f, -0.002f), SBUI.L(cards[i].zh, cards[i].en), 0.0072f, SBUI.Cream, SBUI.Ink, i % 2 == 0 ? -3f : 2f, SBUI.F.Title, 0, false);
-                    c.localRotation = Quaternion.Euler(0, 0, (i % 2 == 0 ? 1 : -1) * 2f);
-                    var r = GameObject.CreatePrimitive(PrimitiveType.Cube); Destroy(r.GetComponent<Collider>());
-                    r.transform.SetParent(inner, false); r.transform.localPosition = new Vector3(x, cw * 0.5f + 0.007f, 0.002f); r.transform.localScale = new Vector3(0.0007f, 0.014f, 0.0007f);
-                    r.GetComponent<Renderer>().material = rope;
+                    int row = i / 2, col = i % 2;
+                    var p = new Vector3((col == 0 ? -1 : 1) * colX, top - row * rowSp, 0);
+                    var c = SBUI.Poster(inner, p, cw, cw, T("g" + cards[i].g), SBUI.Cream, 0.0013f);
+                    Chip(c, new Vector3(0.001f, -cw * 0.5f - 0.0072f, -0.002f), SBUI.L(cards[i].zh, cards[i].en), 0.0095f, SBUI.Cream, SBUI.Ink, i % 2 == 0 ? -3f : 2f, SBUI.F.Title, 0, false);
+                    c.localRotation = Quaternion.Euler(0, 0, (i % 2 == 0 ? 1 : -1) * 2.5f);
+                    Box(c, new Vector3(0, cw * 0.5f + 0.001f, 0.0005f), new Vector3(0.004f, 0.006f, 0.0025f), Quaternion.identity, brass);   // 铜夹：卡片夹在吊线上
+                    tipCard[i] = c; tipFrame[i] = c.GetChild(0).GetComponent<Renderer>(); tipK[i] = 0f;
                 }
-                Pop(inner, 0f, Vector3.up * 0.03f, 1f, 0.35f);
+                Pop(inner, 0.12f, Vector3.up * 0.03f, 1f, 0.35f);
+                Pop(tipRow, 0f, Vector3.down * 0.012f, 0.85f, 0.3f);   // 立杆和横臂先出来，木架随后吊上去
             }
             else if (!on && tipRow) { Destroy(tipRow.gameObject); tipRow = null; }
+        }
+
+        /// <summary>对手正在预备：1 = 出拳（该蹲），2 = 出腿（该跳），0 = 没有。小抄上对应那张卡弹出来、红框闪。</summary>
+        public void TipsWarn(int k) { tipWarn = k; }
+        void TickTips(float dt)
+        {
+            if (!tipRow) return;
+            for (int i = 0; i < 2; i++)
+            {
+                if (!tipCard[i]) continue;
+                tipK[i] = Mathf.MoveTowards(tipK[i], tipWarn == i + 1 ? 1f : 0f, dt * (tipWarn == i + 1 ? 10f : 4f));
+                float k = tipK[i], e = k * k * (3f - 2f * k);
+                var p = tipCard[i].localPosition; tipCard[i].localPosition = new Vector3(p.x, p.y, -0.012f * e);   // 往你这边弹出来
+                tipCard[i].localScale = Vector3.one * (1f + 0.2f * e);
+                float pulse = 0.65f + 0.35f * Mathf.Sin(Time.unscaledTime * 18f);
+                tipFrame[i].material.color = Color.Lerp(SBUI.Cream, new Color(1f, .16f, .08f), e * pulse);
+            }
+        }
+
+        /// <summary>第一次用得上某一招时的轻提示：金色小纸条挂在相关那只木偶头顶，过一会儿自己收掉（和台词纸条同一套跟随 / 收起）。</summary>
+        public void Hint(Transform target, string s, Vector3 off, float dur = 2.8f)
+        {
+            if (!target || string.IsNullOrEmpty(s)) return;
+            for (int i = notes.Count - 1; i >= 0; i--) if (notes[i].target == target) { if (notes[i].t) Destroy(notes[i].t.gameObject); notes.RemoveAt(i); }
+            var root = new GameObject("轻提示").transform; root.SetParent(arena, false); billboards.Add(root);
+            var c = Chip(root, Vector3.zero, s, SBUI.En ? 0.0115f : 0.0135f, SBUI.Ink, SBUI.Gold, Random.Range(-3f, 3f), SBUI.F.Body, 0, true);
+            Pop(c, 0f, Vector3.up * 0.012f, 1.6f, 0.18f);
+            root.position = target.position + off;
+            notes.Add(new Note { t = root, target = target, off = off, left = dur });
+            SBFx.Ui(root.position, false);
         }
 
         public void CheatSheet(bool on)
@@ -879,9 +941,15 @@ namespace StringBrawl
         }
 
         // ───────── 木牌（挂在玩家这面铁丝网外） ─────────
-        class Ticket { public string id; public Transform root, card, pivot; public Renderer bg; public Color col; public float hov, hold, needHold, tilt, w, born; public bool touching, approach, pokeOnly; }
+        class Ticket { public string id; public Transform root, card, pivot, rim, bar; public Renderer bg; public Color col; public float hov, hold, needHold, tilt, w, born, showAt, armAt; public bool touching, approach, pokeOnly, tipIn, tipFront; }
         readonly List<Ticket> tickets = new();
-        Ticket hot;
+        Ticket hot; float lastHotSfx;
+        /// <summary>当前被选中（看着 / 指尖靠近）的木牌 id，测试用。</summary>
+        public string HotId => hot != null && hot.root ? hot.id : null;
+        /// <summary>编辑器测试用：下一帧当作“另一只手捏了一下”。</summary>
+        [System.NonSerialized] public bool simPinchDown;
+        /// <summary>编辑器测试用：接下来这么多秒当作“另一只手一直捏着”。</summary>
+        [System.NonSerialized] public float simPinchHold;
 
         public void ClearTickets() { foreach (var t in tickets) { if (t.pivot) Destroy(t.pivot.gameObject); else if (t.root) Destroy(t.root.gameObject); } tickets.Clear(); hot = null; }
 
@@ -889,7 +957,8 @@ namespace StringBrawl
         public void RemoveTicket(string id) { for (int i = tickets.Count - 1; i >= 0; i--) if (tickets[i].id == id) { if (tickets[i].pivot) Destroy(tickets[i].pivot.gameObject); else if (tickets[i].root) Destroy(tickets[i].root.gameObject); if (hot == tickets[i]) hot = null; tickets.RemoveAt(i); } }
 
         /// <summary>pokeOnly：只认指尖戳（手掌悬停 + 捏不算）——对战中的“暂停”牌用，免得出招的手路过误碰。</summary>
-        public void AddTicket(string id, string label, Color bg, Color fg, float x, float w = 0.085f, float holdSec = 0f, float delay = 0f, int forceFont = 0, bool pokeOnly = false, int side = 0)
+        /// <param name="sub">牌子下面一行小字（如“第 3 战”）；null = 没有</param>
+        public void AddTicket(string id, string label, Color bg, Color fg, float x, float w = 0.085f, float holdSec = 0f, float delay = 0f, int forceFont = 0, bool pokeOnly = false, int side = 0, string sub = null)
         {
             // side = 1：挂在玩家左前方那条斜边上（整块牌位绕笼子中心转 45°，牌子正对斜边外侧）；0 = 正面那条边
             Transform pivot = null;
@@ -926,83 +995,189 @@ namespace StringBrawl
             wood.transform.localScale = new Vector3(w + 0.006f, 0.048f, 0.006f); wood.GetComponent<Renderer>().material = SBUI.Solid(new Color(.2f, .13f, .08f));
             SBUI.Slab(card, new Vector3(0.003f, -0.003f, 0), w, 0.04f, Mathf.Min(0.012f, w * 0.16f), SBUI.Ink, 0.0006f, 0.07f, seed + 1);
             var bgT = SBUI.Slab(card, Vector3.zero, w, 0.04f, Mathf.Min(0.012f, w * 0.16f), bg, 0f, 0.07f, seed);
+            // 被看着时亮出来的金边：牌面后面垫一块大一圈的金色纸（平时藏着）
+            var rim = SBUI.Slab(card, Vector3.zero, w + 0.0075f, 0.0475f, Mathf.Min(0.012f, w * 0.16f), SBUI.Gold, 0.0003f, 0.05f, seed + 2);
+            rim.gameObject.SetActive(false);
+            bool two = holdSec > 0 || sub != null;
             float lfs = Mathf.Min(label.Length > 6 ? 0.014f : 0.019f, w * 0.84f / Mathf.Max(0.5f, SBUI.EstWidth(label, 1f, SBUI.F.Title)));   // 字不超出牌面
-            var lt = SBUI.Text(card, label, lfs, fg, SBUI.F.Title, TextAnchor.MiddleCenter, new Vector3(0, holdSec > 0 ? 0.003f : 0, -0.0012f));
+            if (two) lfs = Mathf.Min(lfs, 0.016f);
+            var lt = SBUI.Text(card, label, lfs, fg, SBUI.F.Title, TextAnchor.MiddleCenter, new Vector3(0, two ? 0.004f : 0, -0.0012f));
             if (forceFont == 1) SBUI.ZhFont(lt); else if (forceFont == 2) SBUI.EnFont(lt);
             SBUI.FitOne(lt);
-            if (holdSec > 0) SBUI.Text(card, SBUI.L("按住不放", "press & hold"), 0.007f, fg, SBUI.F.Body, TextAnchor.MiddleCenter, new Vector3(0, -0.012f, -0.0012f));
+            if (sub != null) SBUI.FitOne(SBUI.Text(card, sub, Mathf.Min(0.0085f, w * 0.8f / Mathf.Max(0.5f, SBUI.EstWidth(sub, 1f, SBUI.F.Body))), fg, SBUI.F.Body, TextAnchor.MiddleCenter, new Vector3(0, -0.0105f, -0.0012f)));
+            Transform bar = null;
+            if (holdSec > 0)
+            {
+                SBUI.Text(card, SBUI.L("按住不放", "press & hold"), 0.007f, fg, SBUI.F.Body, TextAnchor.MiddleCenter, new Vector3(0, -0.0098f, -0.0012f));
+                // 按住的进度条：牌子底边一道细槽，按着从左往右填满
+                var track = GameObject.CreatePrimitive(PrimitiveType.Quad); Destroy(track.GetComponent<Collider>());
+                track.transform.SetParent(card, false); track.transform.localPosition = new Vector3(0, -0.0158f, -0.0011f); track.transform.localScale = new Vector3(w * 0.8f, 0.0024f, 1);
+                track.GetComponent<Renderer>().material = SBUI.Solid(Color.Lerp(bg, fg, 0.28f));
+                bar = new GameObject("按住进度").transform; bar.SetParent(card, false); bar.localPosition = new Vector3(-w * 0.4f, -0.0158f, -0.0013f); bar.localScale = new Vector3(1e-4f, 1, 1);
+                var fill = GameObject.CreatePrimitive(PrimitiveType.Quad); Destroy(fill.GetComponent<Collider>());
+                fill.transform.SetParent(bar, false); fill.transform.localPosition = new Vector3(0.5f, 0, 0); fill.transform.localScale = new Vector3(1, 0.0024f, 1);
+                fill.GetComponent<Renderer>().material = SBUI.Solid(fg);
+            }
             Pop(card, delay, new Vector3(0, 0.05f, 0), 1.4f, 0.3f);
-            tickets.Add(new Ticket { id = id, root = root, card = card, bg = bgT.GetComponent<Renderer>(), col = bg, needHold = holdSec, tilt = tilt, w = w, born = Time.unscaledTime, pokeOnly = pokeOnly, pivot = pivot });
+            SBHandBlock.AddCard(card, w);   // 木偶手的禁入区：手指按在牌面上停住
+            float now = Time.unscaledTime;
+            tickets.Add(new Ticket { id = id, root = root, card = card, bg = bgT.GetComponent<Renderer>(), col = bg, needHold = holdSec, tilt = tilt, w = w, born = now, pokeOnly = pokeOnly, pivot = pivot, rim = rim, bar = bar,
+                                     showAt = now + delay + 0.15f, armAt = now + Mathf.Max(1.0f, delay + 0.7f) });   // 弹出动画放完、再过一会儿才响应：刚冒出来的牌子不会被正在做的动作（比如必杀的捏合）误按
         }
 
-        Vector3 palm; bool palmOn, pinch, pinchDown; string picked;
+        Vector3 palm; bool palmOn, pinch, pinchDown, offPinch, gazeOn, gazeEye; Ray gaze; string picked;
         readonly List<Vector3> tips = new();
 
         /// <summary>每帧喂手的数据（tipL / tipR = 两只手的食指尖，可以直接戳木牌）；返回上一帧被选中的牌子 id（没有就 null）。</summary>
-        public string Feed(SBHands.Hand h, bool on, bool isPinch, bool isPinchDown, SBHands.Hand left = null, SBHands.Hand right = null)
+        /// <param name="gazeRay">视线（眼动或头朝向）；hasGaze = false 时不用视线选牌</param>
+        public string Feed(SBHands.Hand h, bool on, bool isPinch, bool isPinchDown, SBHands.Hand left = null, SBHands.Hand right = null, SBPlayerHands wood = null, Ray gazeRay = default, bool hasGaze = false, bool eyeTracked = false)
         {
-            palmOn = on; if (on) palm = h.palm; pinch = isPinch; pinchDown = isPinchDown;
+            palmOn = on; if (on) palm = h.palm;
+            // 标准眼手交互：看着牌子，随便哪只手捏一下 = 按下。操纵木偶那只手用手势识别的捏合；另一只手按拇指尖 ↔ 食指尖距离（带滞回）
+            var off = h == left ? right : h == right ? left : null;
+            bool offP = false;
+            if (off != null && off.tracked) { float d = Vector3.Distance(off.tips[0], off.tips[1]); offP = offPinch ? d < 0.032f : d < 0.017f; }
+            if (simPinchHold > 0f) { simPinchHold -= Time.unscaledDeltaTime; offP = true; }
+            pinch = isPinch || offP; pinchDown = isPinchDown || (offP && !offPinch) || simPinchDown; offPinch = offP; simPinchDown = false;
+            gaze = gazeRay; gazeOn = hasGaze && gazeRay.direction.sqrMagnitude > 0.5f; gazeEye = eyeTracked;
             tips.Clear();
-            if (left != null && left.tracked) tips.Add(left.tips[1]);
-            if (right != null && right.tracked) tips.Add(right.tips[1]);
+            // 戳木牌按木偶手食指尖“想去的位置”算（木手比真手大，玩家是对着木手的指尖去戳的；木手本身被牌面挡住、不穿过去）
+            if (wood != null) { if (left != null && left.tracked) tips.Add(wood.L.aim[1]); if (right != null && right.tracked) tips.Add(wood.R.aim[1]); }
+            else
+            {
+                if (left != null && left.tracked) tips.Add(left.tips[1]);
+                if (right != null && right.tracked) tips.Add(right.tips[1]);
+            }
             var p = picked; picked = null; return p;
         }
 
         void TickTickets(float dt)
         {
-            Ticket best = null; float bd = 0.055f;
-            // 食指尖直接戳：指尖进到牌面前后几毫米、在牌子范围里 = 按下；靠近 4 厘米内 = 高亮
-            Ticket poke = null; float pokeZ = 9f;
+            float now = Time.unscaledTime;
+            // ① 食指尖直接戳。判定框比牌面大一圈（左右各多 1.2 厘米、上下各多 1 厘米）；框重叠时每个指尖只算离它最近的那一块。
+            //    只有“从正面戳”才算：指尖先停在牌子正前方（离牌面 0.7~4.5 厘米），再往里戳穿牌面；从上方伸手越过护栏碰到不算
+            const float PokeMX = 0.012f, PokeMY = 0.01f;
+            Ticket poke = null; float pokeScore = 9f;
+            foreach (var t in tickets) t.tipIn = t.tipFront = false;
+            foreach (var tip in tips)
+            {
+                Ticket bt = null; float bs = 9f, bz = 0f;
+                foreach (var t in tickets)
+                {
+                    if (!t.root || now < t.showAt) continue;
+                    var lp = t.card.InverseTransformPoint(tip);
+                    if (lp.z <= -0.045f || lp.z >= 0.02f) continue;
+                    float ox = Mathf.Max(0f, Mathf.Abs(lp.x) - t.w * 0.5f), oy = Mathf.Max(0f, Mathf.Abs(lp.y) - 0.02f);
+                    if (ox > PokeMX || oy > PokeMY) continue;
+                    float sc = ox + oy + Mathf.Abs(lp.z) * 0.1f;
+                    if (sc < bs) { bs = sc; bt = t; bz = lp.z; }
+                }
+                if (bt == null) continue;
+                if (bz <= -0.007f) bt.tipFront = true; else bt.tipIn = true;
+                if (bs < pokeScore) { pokeScore = bs; poke = bt; }
+            }
             foreach (var t in tickets)
             {
                 if (!t.root) continue;
-                // 只有“从正面戳”才算：指尖先停在牌子正前方（牌面范围内、离牌面 0.7~4.5 厘米），再往里戳穿牌面；
-                // 从上方伸手越过护栏时碰到牌子不算；牌子出现后 1 秒内不响应
-                bool touch = false, front = false;
-                bool armed = Time.unscaledTime - t.born > 1.0f;
-                foreach (var tip in tips)
-                {
-                    var lp = t.card.InverseTransformPoint(tip);
-                    if (Mathf.Abs(lp.x) > t.w * (t.w < 0.045f ? 0.5f : 0.58f) || Mathf.Abs(lp.y) > 0.03f) continue;
-                    if (lp.z <= -0.007f && lp.z > -0.045f) front = true;
-                    if (lp.z > -0.007f && lp.z < 0.02f && t.approach && armed) touch = true;
-                    if (lp.z > -0.045f && lp.z < 0.02f && Mathf.Abs(lp.z) < Mathf.Abs(pokeZ)) { pokeZ = lp.z; poke = t; }
-                }
-                if (front) t.approach = true;
+                bool touch = t.tipIn && t.approach && now > t.armAt;
+                if (t.tipFront) t.approach = true;
                 else if (!touch) t.approach = false;
-                if (touch && !t.touching && t.needHold <= 0) { picked = t.id; SBFx.Ui(t.root.position, true); }
-                if (touch && t.needHold > 0) { t.hold += dt; if (t.hold >= t.needHold) { picked = t.id; t.hold = 0; SBFx.Ui(t.root.position, true); } }
+                if (touch && !t.touching && t.needHold <= 0) Pick(t);
+                if (touch && t.needHold > 0) { t.hold += dt; if (t.hold >= t.needHold) Pick(t); }
                 t.touching = touch;
             }
-            if (poke != null) { best = poke; bd = 0; }
-            if (palmOn && poke == null)
+
+            // ② 看着：视线落到牌面上（同样比牌面大一圈，按角度算：眼动 2°、头朝向 3°；已经选中的那块再宽 1.2°，视线抖一下不会掉）。
+            //    只认戳的牌子（对战里的暂停 / 提示等）不吃视线
+            Ticket look = null;
+            if (gazeOn && poke == null)
+            {
+                float bs = 9f;
+                foreach (var t in tickets)
+                {
+                    if (!t.root || t.pokeOnly || now < t.showAt) continue;
+                    var n = t.card.forward; float den = Vector3.Dot(gaze.direction, n);
+                    if (Mathf.Abs(den) < 0.15f) continue;
+                    float d = Vector3.Dot(t.card.position - gaze.origin, n) / den;
+                    if (d < 0.05f || d > 3f) continue;
+                    var lp = t.card.InverseTransformPoint(gaze.origin + gaze.direction * d);
+                    float m = d * ((gazeEye ? 0.035f : 0.052f) + (t == hot ? 0.021f : 0f));
+                    float ox = Mathf.Max(0f, Mathf.Abs(lp.x) - t.w * 0.5f), oy = Mathf.Max(0f, Mathf.Abs(lp.y) - 0.02f);
+                    if (ox > m || oy > m) continue;
+                    float sc = ox + oy - (t == hot ? 0.003f : 0f);
+                    if (sc < bs) { bs = sc; look = t; }
+                }
+            }
+
+            // ⓜ 编辑器里的鼠标（头显包里没有）：指到哪块牌子算哪块（只认戳的也行），左键单击 = 按下、按住 = 填进度条；
+            //    没指到牌子时单击 = 在 Hierarchy 里选中鼠标下面的物体
+            Ticket mouseT = null; bool mClick = false, mHold = false;
+#if UNITY_EDITOR
+            if (SBEditorMouse.Get(out var mray, out mClick, out mHold))
+            {
+                float bs = 9f;
+                foreach (var t in tickets)
+                {
+                    if (!t.root || now < t.showAt) continue;
+                    var n = t.card.forward; float den = Vector3.Dot(mray.direction, n);
+                    if (Mathf.Abs(den) < 0.05f) continue;
+                    float d = Vector3.Dot(t.card.position - mray.origin, n) / den;
+                    if (d < 0.02f || d > 5f) continue;
+                    var lp = t.card.InverseTransformPoint(mray.origin + mray.direction * d);
+                    float ox = Mathf.Max(0f, Mathf.Abs(lp.x) - t.w * 0.5f), oy = Mathf.Max(0f, Mathf.Abs(lp.y) - 0.02f);
+                    if (ox > 0.004f || oy > 0.004f) continue;
+                    if (ox + oy < bs) { bs = ox + oy; mouseT = t; }
+                }
+                if (mClick && mouseT == null) SBEditorMouse.SelectUnderMouse(mray);
+            }
+#endif
+
+            // ③ 都没有：手掌悬在牌子上方也算选中（老办法，捏一下确认）
+            Ticket best = poke ?? mouseT ?? look;
+            if (best == null && palmOn)
+            {
+                float bd = 0.055f;
                 foreach (var t in tickets)
                 {
                     if (!t.root || t.pokeOnly) continue;
                     var d = t.root.position - palm; d.y = 0;
                     if (d.magnitude < bd && palm.y > t.root.position.y - 0.03f) { bd = d.magnitude; best = t; }
                 }
-            if (best != hot) { hot = best; if (best != null) SBFx.Ui(best.root.position, false); }
+            }
+            if (best != hot)
+            {
+                hot = best;
+                if (best != null && now - lastHotSfx > 0.15f) { SBFx.Ui(best.root.position, false); lastHotSfx = now; }   // 视线扫过一排牌子时别咔咔连响
+            }
+
             foreach (var t in tickets)
             {
                 if (!t.root) continue;
                 bool on = t == hot;
                 t.hov = Mathf.MoveTowards(t.hov, on ? 1f : 0f, dt * 8f);
                 t.root.localScale = Vector3.one;
-                t.card.localRotation = Quaternion.Euler(35 - 9f * t.hov, 0, t.tilt * (1f - t.hov) + Mathf.Sin(Time.unscaledTime * 9f) * 1.2f * t.hov);
+                t.card.localRotation = Quaternion.Euler(35 - 9f * t.hov, 0, t.tilt * (1f - t.hov) + Mathf.Sin(now * 9f) * 1.2f * t.hov);
                 var pop = t.card.GetComponent<SBPop>();
-                if (!pop || !pop.enabled) t.card.localPosition = new Vector3(0, 0.003f * t.hov, -0.005f * t.hov);   // 朝你这边抬起半厘米：离护栏更远，碰不到旁边的牌子
-                if (on && t.needHold > 0 && pinch) t.hold += dt;
+                if (!pop || !pop.enabled) t.card.localPosition = new Vector3(0, 0.004f * t.hov, -0.008f * t.hov);   // 朝你这边抬起来：离护栏更远，碰不到旁边的牌子
+                // 金边：被选中时从牌子后面长出来
+                if (t.rim)
+                {
+                    bool show = t.hov > 0.01f;
+                    if (t.rim.gameObject.activeSelf != show) t.rim.gameObject.SetActive(show);
+                    if (show) t.rim.localScale = new Vector3(Mathf.Lerp(0.9f, 1f, t.hov), Mathf.Lerp(0.84f, 1f, t.hov), 1f);
+                }
+                // 要按住的牌子：看着它捏住不放，或者手指一直按在上面，进度条从左往右填满
+                if (on && t.needHold > 0 && now > t.armAt && ((pinch && !t.pokeOnly) || (mHold && t == mouseT))) t.hold += dt;
                 else if (!t.touching) t.hold = 0;
-                float hk = t.needHold > 0 ? Mathf.Clamp01(t.hold / t.needHold) : 0f;                                   // 要按住的牌子：按得越久越亮
-                t.bg.material.color = Color.Lerp(Color.Lerp(t.col, SBUI.Gold, t.hov * 0.85f), Color.white, hk * 0.8f);
+                float hk = t.needHold > 0 ? Mathf.Clamp01(t.hold / t.needHold) : 0f;
+                if (t.bar) t.bar.localScale = new Vector3(Mathf.Max(1e-4f, hk * t.w * 0.8f), 1f, 1f);
+                t.bg.material.color = Color.Lerp(Color.Lerp(t.col, Color.white, 0.14f * t.hov), Color.white, hk * 0.35f);
             }
-            if (hot != null && ((hot.needHold <= 0 && pinchDown) || (hot.needHold > 0 && hot.hold >= hot.needHold)))
-            {
-                picked = hot.id; hot.hold = 0;
-                SBFx.Ui(hot.root.position, true);
-            }
+            // 捏一下确认（只认戳的牌子不算：对战里捏合是必杀）
+            if (hot != null && hot == mouseT && now > hot.armAt && ((hot.needHold <= 0 && mClick) || (hot.needHold > 0 && hot.hold >= hot.needHold))) Pick(hot);
+            else if (hot != null && !hot.pokeOnly && now > hot.armAt && ((hot.needHold <= 0 && pinchDown) || (hot.needHold > 0 && hot.hold >= hot.needHold))) Pick(hot);
         }
+        void Pick(Ticket t) { picked = t.id; t.hold = 0; SBFx.Ui(t.root.position, true); }
 
         /// <summary>编辑器自动测试用：直接按下某张牌。</summary>
         public void Press(string id) { picked = id; }

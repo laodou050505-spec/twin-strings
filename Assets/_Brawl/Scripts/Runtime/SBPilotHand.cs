@@ -12,6 +12,9 @@ namespace StringBrawl
         /// <summary>名牌 / 想法纸条挂的位置：手的两侧（按观众看过去的左右），和手一样高。</summary>
         public Transform nameAt, thoughtAt;
         readonly Transform[][] seg = new Transform[5][];
+        /// <summary>每节手指的长度、粗细（模型原始尺寸，米）：玩家的木偶手用它们拼出防穿模的胶囊体。</summary>
+        public readonly float[][] segLen = new float[5][], segR = new float[5][];
+        public Transform[] Seg(int finger) => seg[finger];
         readonly Quaternion[] rest = new Quaternion[5];
         readonly float[] curl = new float[5], want = new float[5];
         float dip, ultT, back = Back0; bool snap = true;
@@ -56,7 +59,7 @@ namespace StringBrawl
             for (int i = 0; i < 5; i++)
             {
                 var d = defs[i]; float[] ls = i == 0 ? new[] { 0.56f, 0.44f } : new[] { 0.44f, 0.31f, 0.25f };
-                h.seg[i] = new Transform[ls.Length]; h.rest[i] = Quaternion.Euler(0, d.yaw, 0);
+                h.seg[i] = new Transform[ls.Length]; h.rest[i] = Quaternion.Euler(0, d.yaw, 0); h.segLen[i] = new float[ls.Length]; h.segR[i] = new float[ls.Length];
                 Transform par = root; var at = d.p; float r = d.r;
                 for (int k = 0; k < ls.Length; k++)
                 {
@@ -64,7 +67,7 @@ namespace StringBrawl
                     var a = new GameObject(k == 0 ? "指根" : "指节").transform; a.SetParent(par, false); a.localPosition = at; a.localRotation = k == 0 ? h.rest[i] : Quaternion.identity;
                     var s = new SBGeo(); s.Blob(new Vector3(0, 0, l * 0.5f), new Vector3(r, l * 0.5f + r * 0.2f, r), lay, 2.7f, 10, 14); s.Make(a, "木节", woodF);
                     var j = new SBGeo(); j.Blob(Vector3.zero, Vector3.one * r * 0.92f, Quaternion.identity, 2f, 8, 12); j.Make(a, "铜珠", brass);
-                    h.seg[i][k] = a; par = a; at = new Vector3(0, 0, l); r *= 0.9f;
+                    h.seg[i][k] = a; h.segLen[i][k] = l; h.segR[i][k] = r; par = a; at = new Vector3(0, 0, l); r *= 0.9f;
                 }
                 // 指尖下面一个系线的小铜环，线就拴在这里
                 var t = new GameObject("指尖").transform; t.SetParent(par, false); t.localPosition = at + new Vector3(0, -r * 0.95f, -r * 0.6f);
@@ -105,6 +108,24 @@ namespace StringBrawl
             return d;
         }
 
+        /// <summary>把第 i 根手指弯到 c（0 = 伸直，1 = 弯到底）。拇指两节、其余三节，各节分到的角度和观战时一样。</summary>
+        public void Bend(int i, float c)
+        {
+            var s = seg[i];
+            if (i == 0) { s[0].localRotation = rest[i] * Quaternion.Euler(c * 38f + 6f, c * 30f, 0); s[1].localRotation = Quaternion.Euler(c * 55f + 8f, 0, 0); }
+            else { s[0].localRotation = rest[i] * Quaternion.Euler(c * 62f + 6f, 0, 0); s[1].localRotation = Quaternion.Euler(c * 70f + 8f, 0, 0); s[2].localRotation = Quaternion.Euler(c * 50f + 7f, 0, 0); }
+        }
+
+        /// <summary>玩家木偶手（真实部件，每根手指“指节 + 指尖”两件）：三个关节的弯曲合到前两个关节上，第三个关节不动（它在指尖件里面）。
+        /// max = 这根手指最多弯到多少（启动时按“指尖不插进手掌”量出来的）。</summary>
+        public void BendTwo(int i, float c, float max = 1f)
+        {
+            var s = seg[i]; c = Mathf.Min(c, max);
+            if (i == 0) { s[0].localRotation = rest[i] * Quaternion.Euler(c * 38f + 6f, c * 30f, 0); s[1].localRotation = Quaternion.Euler(c * 55f + 8f, 0, 0); return; }
+            s[0].localRotation = rest[i] * Quaternion.Euler(c * 70f + 6f, 0, 0); s[1].localRotation = Quaternion.Euler(c * 105f + 10f, 0, 0);
+            if (s.Length > 2) s[2].localRotation = Quaternion.identity;
+        }
+
         /// <summary>下一次 Tick 直接到位（换到另一位操偶师身上时用，不从老位置飘过去）。</summary>
         public void Snap() { snap = true; }
 
@@ -129,9 +150,7 @@ namespace StringBrawl
             for (int i = 0; i < 5; i++)
             {
                 curl[i] = snap ? want[i] : Mathf.MoveTowards(curl[i], want[i], dt * (want[i] > curl[i] ? 9f : 13f));
-                float c = curl[i]; var s = seg[i];
-                if (i == 0) { s[0].localRotation = rest[i] * Quaternion.Euler(c * 38f + 6f, c * 30f, 0); s[1].localRotation = Quaternion.Euler(c * 55f + 8f, 0, 0); }
-                else { s[0].localRotation = rest[i] * Quaternion.Euler(c * 62f + 6f, 0, 0); s[1].localRotation = Quaternion.Euler(c * 70f + 8f, 0, 0); s[2].localRotation = Quaternion.Euler(c * 50f + 7f, 0, 0); }
+                Bend(i, curl[i]);
             }
             // 手的高低：蹲 = 往下一沉，跳 = 往上一提，必杀 = 捏住往下一拽再回来（往上的幅度小：上面就是对战屏）
             float dw = p.Ulting ? (ultT < 0.35f ? -0.04f : 0f) : p.Crouching ? -0.028f : p.Lift > 0.01f ? 0.012f : 0f;

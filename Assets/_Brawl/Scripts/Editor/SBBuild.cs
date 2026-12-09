@@ -33,11 +33,12 @@ namespace StringBrawl.EditorTools
             c.handTrackingSupportType = HandTrackingSupport.ControllersAndHands;
             c.portalInited = true;
             c.handTracking = true;
-            c.eyeTracking = true;        // 只给注视点渲染省性能用，玩法不用眼动
+            c.highFrequencyHand = true;  // 12-08：高频手势追踪（PICO 反馈手势识别对追踪精度要求高）——清单里写 Hand_Tracking_HighFrequency=1
+            c.eyeTracking = true;        // 注视点渲染 + 菜单的“看着木牌、捏一下确认”（标准眼手交互）
             c.videoSeeThrough = true;
             EditorUtility.SetDirty(c);
             AssetDatabase.SaveAssets();
-            return $"hand={c.handTracking} vst={c.videoSeeThrough}";
+            return $"hand={c.handTracking} hf={c.highFrequencyHand} vst={c.videoSeeThrough}";
         }
 
         [MenuItem("StringBrawl/1 搭擂台手感测试场景")]
@@ -85,12 +86,29 @@ namespace StringBrawl.EditorTools
             match.shadowMat = MatAsset("Shadow", "StringBrawl/Shadow");
             match.paperMat = MatAsset("Paper", "StringBrawl/Paper");
             match.outlineMat = MatAsset("Outline", "StringBrawl/Outline");   // 选人描边
+            match.fadeMat = MatAsset("Fade", "StringBrawl/Fade");   // MR ↔ VR 夜场切换的淡入淡出（场景引用它，打包才带上这个着色器）
             match.ledMat = MatAsset("Led", "StringBrawl/Led");   // 场景引用它，打包才会带上滚动屏的着色器
+            match.handMat = HandMat();   // 木偶手部件的材质（法线 + 逐像素金属度 / 光滑度 + 发光遮罩）：场景引用它，这几种着色器变体才不会在打包时被裁掉
 
             Directory.CreateDirectory("Assets/_Brawl/Scenes");
             EditorSceneManager.SaveScene(scene, ScenePath);
-            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+            EditorBuildSettings.scenes = System.IO.File.Exists(SBHallBuild.ScenePath) ? new[] { new EditorBuildSettingsScene(ScenePath, true), new EditorBuildSettingsScene(SBHallBuild.ScenePath, true) } : new[] { new EditorBuildSettingsScene(ScenePath, true) };   // 第二个场景 = VR 夜场（开虚拟场馆时叠加加载）
             return "场景已保存 " + ScenePath;
+        }
+
+        /// <summary>木偶手的材质资产（着色器 StringBrawl/WoodHand；场景引用它，打包才会带上这个着色器）。</summary>
+        public static Material HandMat()
+        {
+            var m = MatAsset("HandParts", "StringBrawl/WoodHand");   // 木偶手专用着色器（自带摄影棚反射，不靠场景探针）
+            const string dir = "Assets/_Brawl/Resources/Parts/woodhand_wood/";   // 程序建模木手的枫木贴图
+            m.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(dir + "albedo.png");
+            m.SetTexture("_BumpMap", AssetDatabase.LoadAssetAtPath<Texture2D>(dir + "nrm.png")); m.EnableKeyword("_NORMALMAP");
+            m.SetTexture("_MetallicGlossMap", AssetDatabase.LoadAssetAtPath<Texture2D>(dir + "mask.png")); m.EnableKeyword("_METALLICSPECGLOSSMAP");
+            m.SetFloat("_Smoothness", 1f);
+            m.SetTexture("_EmissionMap", AssetDatabase.LoadAssetAtPath<Texture2D>(dir + "mask.png")); m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", Color.black);
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            EditorUtility.SetDirty(m); AssetDatabase.SaveAssets();
+            return m;
         }
 
         /// <summary>材质资产（场景引用它，打包才会带上对应的着色器）。</summary>
@@ -177,7 +195,7 @@ namespace StringBrawl.EditorTools
             var apk = Path.GetFullPath(Path.Combine(Application.dataPath, $"../Builds/StringBrawl_{DateTime.Now:MMdd_HHmm}.apk"));
             var rep = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
-                scenes = new[] { ScenePath }, locationPathName = apk,
+                scenes = System.IO.File.Exists(SBHallBuild.ScenePath) ? new[] { ScenePath, SBHallBuild.ScenePath } : new[] { ScenePath }, locationPathName = apk,
                 target = BuildTarget.Android, targetGroup = BuildTargetGroup.Android, options = BuildOptions.None,
             });
             var s = rep.summary;
