@@ -322,7 +322,9 @@ namespace StringBrawl
             useRight = handPref == 1 ? 0 : 1;   // 操纵木偶的手由设置决定（左手 / 右手）；戳木牌两只手都行
             var h = useRight < 0 ? null : hands.Get(useRight == 1);
             bool on = h != null && h.tracked;
+            gest.UltArmed = me && !watching && me.UltReady && !me.Ulting && (st == St.Fight || st == St.Tutorial);   // 怒气满才启用宽容的“抓线往下拽”
             var act = on ? gest.Update(h) : SBGestures.Act.None;
+            if (on && gest.UltArmed && gest.GripStarted && me) SBFx.Ui(me.Root.position, false);   // 抓住提线的那一下“嗒”一声：玩家知道捏住了，接着往下拽
             if (playerHands) playerHands.Feedback(useRight == 1, gest, on);   // 木偶手上显示认到了哪根手指
             bool pinchDown = on && gest.Pinch && !wasPinch; wasPinch = on && gest.Pinch;
             if (on && !handSeen) { handSeen = true; if (st == St.Title) stage.ShowTitle(true, !TutDone); }
@@ -554,7 +556,8 @@ namespace StringBrawl
                             SBUI.L($"第{Mathf.Max(1, round)}回合", $"R{Mathf.Max(1, round)}"), winsMe, winsCpu, me.Meter / 100f, cpu.Meter / 100f);
             // 怒气满：你的提线变成金色、一闪一闪
             // 你的提线也跟着状态变色（你从木偶背后看不到它的拳套，线是一直看得见的）：防守中 = 拳套的颜色；被破防 = 发灰
-            if (me) myLineMat.color = me.UltReady ? Color.Lerp(new Color(1f, .75f, .2f), Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * 10f))
+            // 怒气满且已经抓住提线：不再闪，绷成亮金色（告诉玩家“抓住了，往下拽”）
+            if (me) myLineMat.color = me.UltReady ? (gest.Gripping && on ? new Color(1f, .86f, .45f) * 1.35f : Color.Lerp(new Color(1f, .75f, .2f), Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * 10f)))
                                     : me.GuardBroken ? new Color(.45f, .43f, .42f) : me.GuardUp ? Color.Lerp(me.Kit.glove, Color.white, 0.25f) * 1.25f : new Color(1f, .96f, .88f);   // 防守中 = 线绷成拳套的颜色
             if (me && !watching) { bool gu = me.GuardUp; if (gu && !guardWas) SBFx.Ui(me.Root.position, false); guardWas = gu; }   // 防守举起来的那一下“嗒”一声
         }

@@ -35,6 +35,7 @@ namespace StringBrawl
             public readonly float[] raw = new float[5];   // 原始弯折角（度）：拇指、食指、中指、无名指、小指
             public readonly float[] curl = new float[5];  // 校准后的弯曲 0..1
             public readonly Vector3[] tips = new Vector3[5];
+            public Vector3 idxDistal;               // 食指远端关节（指甲根那一节的关节）：侧捏时拇指尖贴在这附近
             public readonly float[] lo = { 999, 999, 999, 999, 999 }, hi = { -999, -999, -999, -999, -999 };
             public float trackedTime, lostTime;     // 统计：追踪到 / 丢失的累计秒数
             public int lostEvents;
@@ -121,6 +122,7 @@ namespace StringBrawl
                 h.tracked = true; h.palm = simPalm; h.palmRot = simRot; h.wrist = simPalm + simRot * new Vector3(0, 0, -0.07f); h.size = 0.095f; h.thumbPress = Mathf.Clamp01(sim[0]);
                 // 假手：拇指离食指远一点，不会被当成捏合
                 for (int i = 0; i < 5; i++) { h.curl[i] = Mathf.Clamp01(sim[i]); h.raw[i] = sim[i] * FullCurl[i]; h.tips[i] = simPalm + new Vector3((i - 2) * 0.03f + (i == 0 ? -0.03f : 0f), -0.01f, 0.08f); }
+                h.idxDistal = h.tips[1] + new Vector3(0, 0, -0.022f);
             }
             else h.tracked = ReadPico(right, h);
             if (h.tracked) { h.trackedTime += Time.unscaledDeltaTime; h.age += Time.unscaledDeltaTime; } else { h.lostTime += Time.unscaledDeltaTime; h.age = 0f; }
@@ -168,6 +170,7 @@ namespace StringBrawl
                 var d = P((HandJoint)(baseJ[f] + 3)); var t = P((HandJoint)(baseJ[f] + 4));
                 h.raw[f] = Bend(m, p, i) + Bend(p, i, d) + Bend(i, d, t);
                 h.tips[f] = t;
+                if (f == 1) h.idxDistal = d;
             }
             if (!ok) return false;
             Calibrate(h);
